@@ -1,0 +1,474 @@
+-- TFU VR game logic. Runs inside the game's own Lua and uses only its built-in script functions.
+-- Edit and save while the game runs: it reloads within a second.
+local BUILD = 34
+local G = getfenv(0)
+local function g(n) return rawget(G, n) end
+local ronin, ren, camera, location, physics, game = g'ronin', g'ren', g'camera', g'location', g'physics', g'game'
+if not (ronin and ren and camera and location and physics and game and ronin.OnUpdate and g'Vec' and g'Mat') then return false end
+local rawtype, M = type, 9091129
+local function vr(op, ...) return rawtype(M, op, ...) end
+local function log(...) local t = {...} for i = 1, select('#', ...) do t[i] = tostring(t[i]) end vr(1, table.concat(t, ' ')) end
+local ai, player, vfx, projectile, edl, attachment = g'ai', g'player', g'vfx', g'projectile', g'edl', g'attachment'
+local Vec, Mat = g'Vec', g'Mat'
+local sqrt, abs, min, max, floor = math.sqrt, math.abs, math.min, math.max, math.floor
+
+-- ------------------------------------------------------------------ small vector kit on plain tables (no garbage in the engine)
+local function v3(x, y, z) return {x = x, y = y, z = z} end
+local function add(a, b) return v3(a.x + b.x, a.y + b.y, a.z + b.z) end
+local function sub(a, b) return v3(a.x - b.x, a.y - b.y, a.z - b.z) end
+local function mul(a, s) return v3(a.x * s, a.y * s, a.z * s) end
+local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
+local function cross(a, b) return v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) end
+local function len(a) return sqrt(dot(a, a)) end
+local function norm(a) local l = len(a) if l < 1e-6 then return v3(0, 0, 1) end return mul(a, 1 / l) end
+local function flat(a) return norm(v3(a.x, 0, a.z)) end
+local function P(a) return Vec(a.x, a.y, a.z, 1) end          -- engine point
+local function D(a) return Vec(a.x, a.y, a.z, 0) end          -- engine direction
+local function U(p) if p == nil then return nil end return v3(p.x, p.y, p.z) end
+local function show(a) if not a then return 'nil' end return string.format('(%.2f %.2f %.2f)', a.x, a.y, a.z) end
+
+-- ------------------------------------------------------------------ function lookup and protected features
+local status = {}
+local errs, runs = {}, {}
+local function failed(what, e) vr(21) local n = (errs[what] or 0) + 1 errs[what] = n if n <= 3 then log('ERROR', what, e) end end
+local function guard(what, f)                                   -- every call into the game goes through a crash-proof door
+  if not vr(23, f) then return function(...) runs[what] = (runs[what] or 0) + 1 local ok, a, b, c, d = pcall(f, ...) if not ok then failed(what, a) return nil end return a, b, c, d end end
+  return function(...) runs[what] = (runs[what] or 0) + 1 local ok, a, b, c, d = pcall(rawtype, M, 20, what, f, ...) if not ok then failed(what, a) return nil end return a, b, c, d end
+end
+local function fn(mod, modname, name)
+  local f = mod and rawget(mod, name)
+  if not f and mod then local ok, r = pcall(function() return mod[name] end) if ok then f = r end end
+  status[#status + 1] = modname .. '.' .. name .. (f and '=ready' or '=MISSING')
+  return f and guard(name, f)
+end
+local function findAny(name)                                    -- same function whichever module it was registered in
+  for k, m in pairs(G) do if rawtype(m) == 'table' and rawtype(k) == 'string' and k ~= '_G' and rawtype(rawget(m, name)) == 'function' then status[#status + 1] = k .. '.' .. name .. '=ready' return guard(name, rawget(m, name)) end end
+  status[#status + 1] = '?.' .. name .. '=MISSING'
+end
+if not rawget(ronin, 'tfuvr_listed') then rawset(ronin, 'tfuvr_listed', true)   -- names for crash reports
+  for k, m in pairs(G) do if rawtype(m) == 'table' and rawtype(k) == 'string' and k ~= '_G' then for n, f in pairs(m) do if rawtype(n) == 'string' and rawtype(f) == 'function' then vr(22, k .. '.' .. n, f) end end end end vr(24)
+end
+local function try(what, f, ...)
+  local ok, a, b, c, d, e = pcall(f, ...)
+  runs[what] = (runs[what] or 0) + 1
+  if not ok then failed(what, a) return nil end
+  return a, b, c, d, e
+end
+local GetPlayer, IsValid, GetName = fn(ren, 'ren', 'GetPlayer'), fn(ren, 'ren', 'IsValid'), fn(ren, 'ren', 'GetName')
+local MakeInvisible = fn(ren, 'ren', 'MakeInvisible')
+local GetPos, SetPos, SetXform = fn(location, 'location', 'GetPosition'), fn(location, 'location', 'SetPosition'), fn(location, 'location', 'SetTransform')
+local GetFwd, GetUp, SetFwd = fn(location, 'location', 'GetForward'), fn(location, 'location', 'GetUp'), fn(location, 'location', 'SetForward')
+local GetEye, SetPosFixed, SetTarget, SetFOV, ResetToPlayer = fn(camera, 'camera', 'GetEye'), fn(camera, 'camera', 'SetPosFixed'), fn(camera, 'camera', 'SetTarget'), fn(camera, 'camera', 'SetFOV'), fn(camera, 'camera', 'ResetToPlayer')
+local GetType, SetVel, GetVel = fn(physics, 'physics', 'GetCollisionType'), fn(physics, 'physics', 'SetLinearVelocity'), fn(physics, 'physics', 'GetLinearVelocity')
+local SetAng, GetMass = fn(physics, 'physics', 'SetAngularVelocity'), fn(physics, 'physics', 'GetMass')
+local IsChar, Gravity = fn(physics, 'physics', 'IsCharacter'), fn(physics, 'physics', 'GetGravity')
+local DoDamage, IsDead, IsGripped = fn(game, 'game', 'DoDamage'), fn(game, 'game', 'IsDead'), fn(game, 'game', 'IsGripped')
+local GetWeapon, IsType, Capsule = findAny 'GetMeleeWeapon', findAny 'IsOfActorType', findAny 'GetCharacterCapsuleRadiusAndHeight'
+local Launch = fn(projectile, 'projectile', 'Launch')
+local CinePlaying = fn(edl, 'edl', 'IsCinematicPlaying')
+local HealthLeft = findAny 'GetHealthFraction'
+local SectorOf, SectorSeen, SectorShow = findAny 'GetSectorName', findAny 'IsSectorVisible', findAny 'ForceSectorVisible'
+local kProj = physics.collisionFlags and physics.collisionFlags.kProjectile
+local Box do for k, f in pairs(physics) do local l = rawtype(k) == 'string' and string.lower(k) or '' if rawtype(f) == 'function' and (l == 'getaabb' or string.find(l, 'aabb') or string.find(l, 'boundingbox')) and string.sub(l, 1, 3) == 'get' then Box = guard(k, f) log('size function: physics.' .. k) end end end
+local BoltOff                                                    -- "Turn Projectile off": the only other function in the projectile module
+do local n, nm = 0 if projectile then for k, f in pairs(projectile) do if rawtype(f) == 'function' and k ~= 'Launch' then n = n + 1 nm = k BoltOff = guard(k, f) end end end
+  if n ~= 1 then BoltOff = nil end log('projectile off function:', n, nm) end
+local DT = {} do local names = {} for k, v in pairs(game.damageTypes or {}) do DT[string.lower(tostring(k))] = v names[#names + 1] = tostring(k) end log('damage types:', table.concat(names, ' ')) end
+local function dtype(...) for _, n in ipairs {...} do if DT[n] ~= nil then return DT[n] end end return (game.damageTypes or {}).kTrap end
+local D_LIGHT, D_MED, D_HEAVY, D_BLAST = dtype('klight', 'kmedium'), dtype('kmedium', 'klight'), dtype('kheavy', 'kmedium'), dtype('kblaster', 'klight')
+log('functions:', table.concat(status, ' ')) log('projectile type bit:', kProj)
+if Gravity then log('gravity:', show(U(Gravity()))) end
+
+-- ------------------------------------------------------------------ state
+local S = {t = 0, n = 0, prev = {}, info = {}, sizes = 0, cut = {}, bolts = {}, pool = {}, near1 = {}, delayed = {}, checks = {}, seen = 0, hits = 0, deflects = 0}
+local set = {} local function setting(k) return set[k] or 0 end
+local KEYS = {'hideBody', 'noBlur', 'dmgMul', 'minSwing', 'gripReach', 'aimCone', 'gripLift', 'liftPeople', 'liftThings', 'gripDelay', 'gripHeavy', 'gripPull', 'gripTurn', 'throwPower', 'stayFirst', 'blast', 'ownMark', 'hideBlade', 'saberSound', 'saberHum', 'swingSound', 'hideHud', 'keepNear'}
+local function alive(r) return r ~= nil and IsValid(r) end
+local function has(v, bit) return bit and bit > 0 and floor((v or 0) / bit) % 2 >= 1 end
+local function info(r)
+  local i = S.info[r] if i then return i end
+  i = {char = IsChar(r) and true or false} S.info[r] = i
+  if not i.char then i.proj = has(GetType(r), kProj) if i.proj and S.seen < 40 then S.seen = S.seen + 1 log('PROJECTILE seen', (GetName(r))) end end
+  i.r, i.lo, i.hi = .35, 0, 1.8
+  if i.char then                                                  -- how wide and tall somebody is: a big Wookiee keeps the player 1.7 m away from his middle, so a thin post there can never be cut
+    local how, rad, high = 'usual size', nil, nil if Capsule then rad, high = Capsule(r) end
+    if rawtype(rad) == 'number' and rawtype(high) == 'number' and rad > .1 and rad < 6 and high > .5 and high < 15 then i.r, i.hi, how = max(.35, rad * .73), max(high, 2 * rad), 'its capsule'
+    elseif Box then local a, b = Box(r) a, b = U(a), U(b) local p = U(GetPos(r)) if a and b and a.y > b.y then a, b = b, a end   -- the game gives the upper corner first
+      if a and b and p and b.y - a.y > .3 and b.y - a.y < 15 then i.lo, i.hi, how = a.y - p.y, b.y - p.y, 'its box' i.r = max(.35, min(2, (abs(b.x - a.x) + abs(b.z - a.z)) * .16)) end end
+    local k = floor(i.r * 10) * 1000 + floor(i.hi * 10) S.sizeSeen = S.sizeSeen or {}
+    if not S.sizeSeen[k] and S.sizes < 30 then S.sizeSeen[k] = true S.sizes = S.sizes + 1 log('CHARACTER height', i.hi - i.lo, 'radius', i.r, 'from', how) end end
+  return i
+end
+local function isChar(r) return info(r).char end
+-- location.GetAllInRadius breaks down now and then while parts of the level load (builds 5 and 6). The physics version kept working, so it goes first.
+local near = {} for _, m in ipairs {{physics, 'physics'}, {location, 'location'}, {ai, 'ai'}} do local f = m[1] and rawget(m[1], 'GetAllInRadius') local n = m[2] .. '.GetAllInRadius' if f then near[#near + 1] = {f = guard(n, f), n = n} end end
+local function scan(center, wide)                                -- {r=, p=, i=} for characters and bolts (and everything else only while gripping)
+  local l, out, all, fresh = nil, {}, 0, 150                     -- look at no more than 150 new objects per tick
+  for _ = 1, #near do local q = near[1] local e0 = errs[q.n] or 0 l = q.f(P(center), 30, 4096) if rawtype(l) == 'table' then break end
+    S.nearBad = (S.nearBad or 0) + 1 if S.nearBad < 3 and (errs[q.n] or 0) == e0 then break end          -- an error: change over at once
+    S.nearBad = 0 table.remove(near, 1) near[#near + 1] = q S.swaps = (S.swaps or 0) + 1 if S.swaps < 20 then log('SEARCH', q.n, 'failed, now using', near[1].n) end end
+  if rawtype(l) == 'table' then S.nearBad = 0 for _, r in pairs(l) do if r ~= S.me and r ~= S.weapon and r ~= nil then all = all + 1
+    local i = S.info[r] if not i then fresh = fresh - 1 end if (i or fresh >= 0) and (not i or i.char or i.proj or wide) and alive(r) then i = i or info(r)
+    if i.char or i.proj or wide then local p = U(GetPos(r)) if p and p.x == p.x then out[#out + 1] = {r = r, p = p, i = i} end end end end end end
+  S.nearAll = all return out
+end
+local function segClosest(p1, q1, p2, q2)                        -- closest points between two segments
+  local d1, d2, r = sub(q1, p1), sub(q2, p2), sub(p1, p2)
+  local a, e, f = dot(d1, d1), dot(d2, d2), dot(d2, r)
+  local s, t
+  if a < 1e-9 then s = 0 t = e < 1e-9 and 0 or max(0, min(1, f / e))
+  else local c = dot(d1, r)
+    if e < 1e-9 then t = 0 s = max(0, min(1, -c / a))
+    else local b = dot(d1, d2) local dn = a * e - b * b
+      s = dn > 1e-9 and max(0, min(1, (b * f - c * e) / dn)) or 0
+      t = (b * s + f) / e
+      if t < 0 then t = 0 s = max(0, min(1, -c / a)) elseif t > 1 then t = 1 s = max(0, min(1, (b - c) / a)) end
+    end end
+  local A, B = add(p1, mul(d1, s)), add(p2, mul(d2, t))
+  return len(sub(A, B)), A, B, s, t
+end
+
+-- ------------------------------------------------------------------ camera: put the engine's own camera at the headset
+local function camTick()
+  local ex, ey, ez, tx, ty, tz, fov = vr(3)
+  if S.camSet then local e = U(try('GetEye', GetEye)) if e then S.camN = (S.camN or 0) + 1 local d = len(sub(e, S.camSet)) S.camErr = max(S.camErr or 0, d) if d < .1 then S.camOk = (S.camOk or 0) + 1 end end end
+  local e = v3(ex, ey, ez)
+  try('SetPosFixed', SetPosFixed, P(e), true) try('SetTarget', SetTarget, P(v3(tx, ty, tz)), true) try('SetFOV', SetFOV, fov)
+  S.camSet = e S.camOn = true S.look = flat(v3(tx - ex, 0, tz - ez))
+end
+
+-- ------------------------------------------------------------------ lightsaber
+-- The blade points along the weapon's own 'up'. The mod used to work that out from the weapon's hit box, but that box belongs to a swing and not to the
+-- blade: caught at a bad moment it said 'sideways', and the hilt lay across the hand (build 32). Darth Vader's saber has the same skeleton.
+-- The saber's voice: the game's own sounds, by the names its own lightsaber uses, played by the game. The mod brings no sound files.
+local Audio = g'audio'
+local Play, StopCue, Cache = fn(Audio, 'audio', 'Play'), fn(Audio, 'audio', 'Stop'), fn(Audio, 'audio', 'CacheAudioCue')
+local CUE = {on = 'wep_ls_sith_on', off = 'wep_ls_sith_off', hum = 'wep_ls_humSith_lp_03', slow = 'wep_ls_swingslow', med = 'wep_ls_swingmed', fast = 'wep_ls_swingfast', wild = 'wep_ls_swingviolent', hit = 'imp_ls_saberHuman'}
+local ORDER = {'on', 'off', 'hum', 'slow', 'med', 'fast', 'wild', 'hit'}
+local FILES = {} for _, k in ipairs(ORDER) do FILES[k] = CUE[k] .. '.cue.xml' end
+rawset(ronin, 'tfuvr_names', {CUE, FILES, rawget(ronin, 'tfuvr_names')})        -- the game may keep looking at these names after the call: they must never be thrown away
+local function sound(what)
+  if not (Play and setting 'saberSound' > .5 and alive(S.me)) then return end
+  local sw = what == 'on' or what == 'off'
+  if sw then S.swAt = S.t if StopCue then StopCue(S.me, CUE[what == 'on' and 'off' or 'on']) end end      -- never both at once
+  Play(S.me, CUE[what]) S.sounds = (S.sounds or 0) + 1 if sw or S.sounds <= 30 then log('SOUND', what) end
+end
+-- The game's own saber is put away by the mod, and the game may sound that too. Those voices are not the player's.
+local function hushGame() if StopCue and setting 'hideBlade' > .5 and S.t - (S.swAt or -9) > 2 and alive(S.me) then StopCue(S.me, CUE.on) StopCue(S.me, CUE.off) end end
+-- A hit is heard at the place it happens, as a sound of its own. On the player, the game seems to keep only one of each sound at a time, and a
+-- second cut while the first still rang stayed silent.
+local PlayAt = Audio and rawget(Audio, 'Play') and guard('PlayAt', rawget(Audio, 'Play'))
+local function hitSound(p)
+  if not Play or setting 'saberSound' <= .5 then return end
+  if PlayAt and not errs.PlayAt then PlayAt(P(p), CUE.hit) end local at = PlayAt and not errs.PlayAt
+  if not at then Play(S.me, CUE.hit) end
+  S.hitSounds = (S.hitSounds or 0) + 1 if S.hitSounds <= 60 then log('HITSOUND', S.hitSounds, at and 'at the wound' or 'on the player') end
+end
+local function hum(want)
+  want = want and Play and setting 'saberSound' > .5 and setting 'saberHum' > .5 or false
+  if want == (S.humming or false) then return end S.humming = want
+  if want then Play(S.me, CUE.hum) elseif StopCue then StopCue(S.me, CUE.hum) end
+end
+local function saberSounds(dt, show)
+  local n = (S.cued or 0) + 1 if Cache and n <= #ORDER and S.n > 20 then S.cued = n Cache(FILES[ORDER[n]]) end   -- one per step, so nothing is loaded in the middle of a fight
+  if S.n < 40 or not alive(S.me) then return end
+  local on = S.bladeOn ~= false
+  if S.voice == nil then S.voice = S.goesOn and on or false end
+  if on ~= S.voice then S.voice = on sound(on and 'on' or 'off') end                 -- only ever when the player's own blade is switched, also during a short scene
+  hum(on)
+  -- swings: how fast the tip moves in the hand, not how fast the player runs. Heard at the height of the swing.
+  local b = S.blade if not (on and b and not show) or dt <= 0 then S.tipWas = nil return end
+  local tip = sub(b.b, S.feet) local was = S.tipWas S.tipWas = tip if not was then return end
+  local move = sub(tip, was) local v, from = len(move) / dt, max(.2, setting 'swingSound') if v > 45 then return end                                 -- a turn or a jump of the player
+  S.sinceSwing = (S.sinceSwing or 1) + dt
+  if S.swing then S.swing.t = S.swing.t + dt
+    if not S.swing.heard then S.swing.top = max(S.swing.top, v)
+      if v < S.swing.top * .97 or S.swing.t > .07 then S.swing.heard = true S.swing.dir = norm(move) S.sinceSwing = 0 local t = S.swing.top sound(t > 15 and 'wild' or t > 10 and 'fast' or t > 6.5 and 'med' or 'slow') end
+    elseif v < max(from * .7, S.swing.top * .45) or dot(norm(move), S.swing.dir) < 0 then S.swing = nil end        -- slowed down, or turned back: the next stroke is heard again
+  elseif v > from and S.sinceSwing > .18 then S.swing = {top = v, t = 0} end
+end
+local function saberTick(dt, show)
+  S.bladeOn = vr(28)
+  local ok, px, py, pz, rx, ry, rz, ux, uy, uz, fx, fy, fz, L = vr(5)
+  if not ok then S.blade = nil vr(9, 0) return end
+  local p, r, u, f = v3(px, py, pz), v3(rx, ry, rz), v3(ux, uy, uz), v3(fx, fy, fz)
+  local w = GetWeapon and GetWeapon(S.me)
+  if alive(w) then
+    if w ~= S.weapon then S.weapon, S.axis, S.flip = w, 'y', false end
+       local now = U(GetPos(w))                                    -- the saber is drawn in the hand; tell the renderer where the game keeps its own
+    local good = now and len(sub(now, S.feet)) < 4
+    vr(9, 1, good and now.x or 0, good and now.y or 0, good and now.z or 0, S.axis == 'x' and 1 or S.axis == 'z' and 3 or 2, S.flip and 1 or 0)
+  else vr(9, 1, 0, 0, 0, 2, 0) end
+  if show or S.bladeOn == false then S.blade = nil return end                           -- VR menu open: saber visible for adjusting, but it does not cut
+  local old = S.blade
+  S.blade = {a = p, b = add(p, mul(f, L)), dir = f, vel = old and dt > 0 and mul(sub(p, old.a), 1 / dt) or v3(0, 0, 0)}
+  S.blade.tip = old and dt > 0 and mul(sub(S.blade.b, old.b), 1 / dt) or v3(0, 0, 0)
+  if not old or dt <= 0 then return end
+  S.tipSpeed = len(sub(S.blade.b, old.b)) / dt
+  if S.tipSpeed < setting 'minSwing' then return end
+  for _, q in ipairs(S.list) do if q.i.char and (S.cut[q.r] or 0) <= S.t then
+    local i = q.i local lo, hi = v3(q.p.x, q.p.y + i.lo + min(i.r, .4), q.p.z), v3(q.p.x, q.p.y + max(i.hi - min(i.r, .4), i.lo + .5), q.p.z)
+    if len(sub(q.p, p)) < 4 + i.r then for k = 1, 5 do local h = k / 5          -- blade positions between the last frame and this one
+      local a, b = add(old.a, mul(sub(S.blade.a, old.a), h)), add(old.b, mul(sub(S.blade.b, old.b), h))
+      local dist, onBlade, _, along = segClosest(a, b, lo, hi)
+      if dist < i.r + .06 then
+        local sp = len(add(mul(sub(S.blade.a, old.a), (1 - along) / dt), mul(sub(S.blade.b, old.b), along / dt)))
+        if sp >= setting 'minSwing' then
+          S.cut[q.r] = S.t + .3
+          local kind = sp > 9 and D_HEAVY or sp > 4.5 and D_MED or D_LIGHT
+          local amount = min(8 + sp * 5, 70) * setting 'dmgMul'
+          local left = HealthLeft and HealthLeft(q.r)
+          DoDamage(q.r, S.me, amount, kind) hitSound(onBlade) S.hits = S.hits + 1
+          if rawtype(left) == 'number' and left > 0 and #S.checks < 20 then S.checks[#S.checks + 1] = {r = q.r, t = S.t + .06, left = left, amount = amount, try = 0} end
+          if S.hits <= 40 then log('CUT', GetName(q.r), 'speed', sp, 'damage', amount, 'dead', (IsDead(q.r))) end
+          vr(7, 1, min(.35 + sp * .06, 1), .07)
+        end
+        break
+      end end end
+  end end
+end
+
+-- Did the cut do anything? Some enemies shrug off one kind of damage. Then the same cut is given again as another kind, never stronger.
+local OTHER = {D_MED, D_LIGHT, dtype('kexplosive', 'kheavy')}
+local function cutCheck()
+  for n = #S.checks, 1, -1 do local c = S.checks[n] if S.t >= c.t then
+    local now = alive(c.r) and HealthLeft(c.r) or nil
+    if rawtype(now) ~= 'number' or now < c.left - .0005 or IsDead(c.r) then
+      if (S.checkLog or 0) < 60 then S.checkLog = (S.checkLog or 0) + 1 log('HEALTH after a cut', c.left, '->', now, c.try > 0 and 'with another kind of damage, try ' .. c.try or '') end table.remove(S.checks, n)
+    elseif c.try >= #OTHER then if (S.checkLog or 0) < 60 then S.checkLog = (S.checkLog or 0) + 1 log('HEALTH not changed by any cut, stays', now) end table.remove(S.checks, n)
+    else c.try = c.try + 1 c.t = S.t + .06 DoDamage(c.r, S.me, c.amount, OTHER[c.try]) end end end
+end
+-- The game leaves out whole parts of a level that its own camera should not be able to see through the doorways between them. With the camera at the
+-- player's head it gets that wrong now and then, and the ground around him is gone for a moment. So the parts he stands in or near are always kept.
+local function sectorTick()
+  if S.n % 8 ~= 3 or setting 'keepNear' <= .5 or not (SectorOf and SectorShow) then return end
+  S.near2 = S.near2 or {} local fresh = 12
+  local function note(n) if rawtype(n) == 'string' and n ~= '' and n ~= 'UNSECTORED' then S.near2[n] = S.t + 3 end end
+  note((SectorOf(S.me)))
+  for _, q in ipairs(S.list or {}) do local i = q.i if i.sec == nil or i.char then if fresh > 0 then fresh = fresh - 1 i.sec = SectorOf(q.r) or false end end note(i.sec) end
+  for n, t in pairs(S.near2) do if S.t > t then S.near2[n] = nil else
+    if SectorSeen and (S.secLog or 0) < 60 and not SectorSeen(n) then S.secLog = (S.secLog or 0) + 1 log('SECTOR', n, 'was left out by the game although the player is in or near it') end
+    SectorShow(n, 1) end end
+end
+-- ------------------------------------------------------------------ bolt deflection
+-- ------------------------------------------------------------------ left hand: targeting, push, lightning, grip
+local function handTarget(h, d, list, any)
+  local best, ba = nil, math.cos(math.rad(setting 'aimCone'))
+  for _, q in ipairs(list) do if any or q.i.char then
+    local p = q.p if q.i.char then p = v3(p.x, p.y + (q.i.lo + q.i.hi) * .55, p.z) end local to = sub(p, h) local a = dot(norm(to), d)
+    if a > ba and len(to) > .5 and not (q.i.char and IsDead(q.r)) then ba = a best = q.r end end end
+  return best
+end
+local function handFrame(d, u) return {d = d, u = u, s = cross(u, d)} end
+local function carry(a, b, x) return add(add(mul(b.d, dot(x, a.d)), mul(b.u, dot(x, a.u))), mul(b.s, dot(x, a.s))) end   -- turn x along with the hand from pose a to pose b
+-- Things turn around their centre of mass, while the game gives their place as a point at the bottom. Steering that point made a thing swing
+-- sideways when it was only turned, so the centre is what gets steered.
+local GetCom = fn(physics, 'physics', 'GetCenterOfMass')
+local HEAVY = 120
+local function centre(r, p)
+  local m = GetMass and GetMass(r) local i = S.info[r]
+  -- a held person goes limp: his reported centre and box jump metres from step to step, and steering by that threw him to the ceiling (builds 19 to 22).
+  -- his own place is steady, so it is that plus half his height
+  local droid = rawtype(m) == 'number' and m > HEAVY and m < 1e7                            -- the game gives no weight at all for people
+  if i and i.char and not droid then return add(p, v3(0, .95, 0)), 'the middle of the body' end
+  local lo, hi if Box then lo, hi = Box(r) lo, hi = U(lo), U(hi) end
+  local mid = lo and hi and mul(add(lo, hi), .5) if mid and not (len(sub(mid, p)) < 8) then mid = nil end
+  local c = GetCom and U(GetCom(r)) if c and len(sub(c, p)) < 6 and (not mid or len(sub(c, mid)) < 1.5) then return c, 'centre of mass' end
+  if c and len(c) < 6 then local f, u = U(GetFwd(r)), U(GetUp(r)) if f and u then local w = add(p, add(mul(cross(u, f), c.x), add(mul(u, c.y), mul(f, c.z)))) if mid and len(sub(w, mid)) < 1 then return w, 'centre of mass (own axes)' end end end
+  if mid then return mid, 'middle of its box' end
+  return p, 'its foot point'
+end
+-- Rolling the wrist also swings the pointing direction a little, a metre at some distance. While the hand mostly rolls, that swing is left out.
+local function steadyAim(g, dt, d, hu)
+  local o = g.aimWas g.aimWas = {d = d, u = hu} if not o then g.aim = d return d end
+  local dd = sub(d, o.d) local side = cross(hu, d) local roll, swing = math.abs(dot(sub(hu, o.u), side)) / dt, len(dd) / dt
+  local w = max(0, min(1, (swing / (roll + .15) - .45) / .55))
+  g.aim = norm(add(g.aim, mul(dd, w))) if w > .5 then g.aim = norm(add(g.aim, mul(sub(d, g.aim), min(1, len(dd) * 1.5)))) end   -- real pointing brings it back in line
+  return g.aim
+end
+local function gripStart(q, h, d, hu)
+  local r, p0 = q.r, U(GetPos(q.r)) local p, by = centre(q.r, p0) local dist = max(1.2, len(sub(p, h))) local m = GetMass and GetMass(r) m = rawtype(m) == 'number' and m > 0 and m < 1e7 and m or 60
+  S.held = r S.grip = {h0 = sub(h, S.feet), hand0 = handFrame(d, hu), dist = dist, off = 0, gap = sub(p, add(h, mul(d, dist))), soft = p, last = p, y0 = p.y - S.feet.y, t = 0, moved = 0, turned = 0, mass = m, heavy = max(.3, min(4, sqrt(m / 60))), char = q.i.char}
+  do local f, u = U(GetFwd(r)), U(GetUp(r)) if f and u then S.grip.f0, S.grip.u0 = f, u end end
+  log('GRIP holding', (GetName(r)), q.i.char and 'character' or 'object', 'at', dist, 'mass', m, 'turns around', by, 'at', show(sub(p, p0)))
+end
+-- Held people (60 in the logs, droids 200) are moved by the game's animation and undo every turn: they are drawn turned instead, see tilt.h.
+-- A held character without such parts, a droid, is one solid body: the game does not report which way it hangs, so it simply gets the turning speed of the hand.
+local function turnChar(dt, g, r, now)
+  local w = v3(0, 0, 0) if g.handWas then local o = g.handWas w = mul(add(add(cross(o.d, now.d), cross(o.u, now.u)), cross(o.s, now.s)), .5 / dt) end g.handWas = now
+  local k = min(1, dt / .07) g.spin = g.spin and add(g.spin, mul(sub(w, g.spin), k)) or w
+  local l = len(g.spin) if l > .12 then g.still = 0 local v = l > 12 and mul(g.spin, 12 / l) or g.spin SetAng(r, D(v)) g.turned = g.turned + len(v) * dt
+  elseif (g.still or 0) < .25 then g.still = (g.still or 0) + dt SetAng(r, D(v3(0, 0, 0))) end                -- stops with the hand, then hangs freely
+end
+local function gripMove(dt, h, d, hu)
+  local g, r = S.grip, S.held local p0 = U(GetPos(r)) if not p0 or dt <= 0 then return end local p = centre(r, p0)
+  local away, pull = vr(12, p0.x, p0.y, p0.z, g.char and g.mass <= HEAVY and 1 or 0, p.y - p0.y) g.t = g.t + dt
+  g.dist = max(1.4, min(25, g.dist + ((away or 0) - (pull or 0)) * setting 'gripPull' * dt))   -- left trigger: closer, left stick forward: away
+  local gl = len(g.gap) if gl > 1e-4 then g.gap = mul(g.gap, max(0, gl - setting 'gripLift' * dt) / gl) end        -- starts where it lay, rises to where the hand points at the chosen speed
+  local moved, k = sub(sub(h, S.feet), g.h0), setting 'gripReach' - 1
+  local want = add(add(add(h, mul(steadyAim(g, dt, d, hu), g.dist)), g.gap), mul(moved, max(0, k)))
+  -- how much of the height the hand asks for it really gets, counted from where it was taken up; 1 = exactly where the hand points
+  local base = S.feet.y + g.y0 if want.y > base then want = v3(want.x, base + (want.y - base) * (g.char and g.mass <= HEAVY and setting 'liftPeople' or setting 'liftThings'), want.z) end
+  local tau = setting 'gripDelay' * (1 + setting 'gripHeavy' * (g.heavy - 1)) if tau < 0 then tau = 0 end
+  local a = tau > .001 and 1 - math.exp(-dt / tau) or 1 local was = g.soft
+  g.soft = add(g.soft, mul(sub(want, g.soft), a))
+  local lag = sub(g.soft, p) if len(lag) > .8 then g.soft = add(p, mul(lag, .8 / len(lag))) lag = sub(g.soft, p) end   -- something is in the way: lean on it, do not hammer it
+  local v = mul(lag, 8) if len(v) > 14 then v = mul(v, 14 / len(v)) end SetVel(r, D(v))
+  if SetAng and g.char and setting 'gripTurn' > .5 then local now = handFrame(d, hu)
+    if g.mass > HEAVY then turnChar(dt, g, r, now) end
+  elseif SetAng and g.f0 and setting 'gripTurn' > .5 then
+    local now, f, u = handFrame(d, hu), U(GetFwd(r)), U(GetUp(r))
+    if f and u then local wf, wu = carry(g.hand0, now, g.f0), carry(g.hand0, now, g.u0)
+      local e = mul(add(add(cross(f, wf), cross(u, wu)), cross(cross(u, f), cross(wu, wf))), .5) local c = (dot(f, wf) + dot(u, wu) + dot(cross(u, f), cross(wu, wf)) - 1) * .5
+      if c < -.2 and len(e) < .5 then e = mul(norm(len(e) > .01 and e or u), 1) end                              -- nearly backwards: keep turning the same way
+      local w = mul(e, min(10, 1 / (tau + .05))) if len(w) > 9 then w = mul(w, 9 / len(w)) end SetAng(r, D(w))
+      g.turned = g.turned + len(w) * dt if g.t > 1 then g.off = max(g.off, 1 - c) end end end
+  g.moved = g.moved + len(sub(p, g.last)) g.last = p
+  if floor(g.t * 2) ~= g.said and (S.holdLog or 0) < 200 then g.said = floor(g.t * 2) S.holdLog = (S.holdLog or 0) + 1 log('HOLD', g.char and 'character' or 'object', 'height', p.y - S.feet.y, 'asked', g.soft.y - S.feet.y, 'hand points to', want.y - S.feet.y, 'speed', v.y) end
+end
+-- Sudden kicks that neither the player nor the mod gave: explosions and rushing air. Counted for the log, and softened if the slider says so.
+local function blastTick(dt, force, list)
+  if force ~= 0 or S.held or S.throw then S.mine = S.t + 1.5 end
+  local old, now, n, top, far = S.vel or {}, {}, 0, 0, 0 S.vel = now local k = setting 'blast'
+  for _, q in ipairs(list) do local r = q.r if r ~= S.me and r ~= S.weapon and r ~= S.held then local v = U(GetVel(r))
+    if v and v.x == v.x then local o = old[r] if o and len(v) > len(o) + 4 then
+        n = n + 1 local kick = len(sub(v, o)) top = max(top, kick) far = max(far, len(sub(q.p, S.feet)))
+        if k < .99 and k > 0 and not q.i.char and (S.mine or 0) < S.t then v = add(o, mul(sub(v, o), k)) SetVel(r, D(v)) end end now[r] = v end end end
+  if n >= 3 and (S.blastLog or 0) < 60 then S.blastLog = (S.blastLog or 0) + 1 log('BLAST kicked', n, 'things, hardest', top, 'm/s, farthest', far, 'm away', (S.mine or 0) >= S.t and '(during the player\'s own force)' or '') end
+end
+local function handTick(dt, force, list)
+  local ok, px, py, pz, fx, fy, fz, ux, uy, uz, vx, vy, vz = vr(4, 0)
+  if not ok then return end
+  local h, d, hu, hv = v3(px, py, pz), v3(fx, fy, fz), v3(ux, uy, uz), v3(vx, vy, vz)
+  local push, bolt, grip = force % 2 >= 1, floor(force / 2) % 2 >= 1, floor(force / 4) % 2 >= 1
+  local drawn, loose = floor(force / 8) % 2 >= 1, floor(force / 16) % 2 >= 1       -- hand drawn back at the shoulder; the moment a charged push is let go
+  if force ~= 0 and not S.held then                               -- the game aims powers from where the player faces: face the hand's target
+    local t = handTarget(h, d, list, grip) local dir = t and sub(U(GetPos(t)), S.feet) or d
+    if S.force == 0 or bolt or loose then local w = drawn and S.look or flat(dir) try('faceHand', SetFwd, S.me, D(w)) end
+    if (S.force == 0 or loose and floor(S.force / 16) % 2 < 1) and (S.aimLog or 0) < 30 then S.aimLog = (S.aimLog or 0) + 1 log('POWER', force, 'hand', show(d), 'target', t and GetName(t) or 'none') end
+    S.target = t
+  elseif S.held then S.target = nil end
+  if bolt then local t = alive(S.target) and U(GetPos(S.target)) local i = t and info(S.target)     -- drawn from the left hand by the mod
+    local to = t and v3(t.x, t.y + (i.lo + i.hi) * .55, t.z) local by = 'person'
+    if alive(S.held) then local p = U(GetPos(S.held)) to = p and centre(S.held, p) or to by = 'held'          -- what is in the grip is what gets hit
+    elseif not t then local o = handTarget(h, d, list, true) local p = o and U(GetPos(o)) if p and len(sub(p, h)) < 20 then to = centre(o, p) by = 'thing' end end
+    if not to then to = add(h, mul(d, 9)) by = 'air' end vr(10, 1, to.x, to.y, to.z)
+    if by ~= S.zapBy and (S.zapLog or 0) < 40 then S.zapBy = by S.zapLog = (S.zapLog or 0) + 1 log('LIGHTNING ends at', by, len(sub(to, h)), 'm away') end
+  elseif S.zapping then vr(10, 0) end S.zapping = bolt
+  if grip then
+    if not S.held then for _, q in ipairs(list) do if IsGripped(q.r) then gripStart(q, h, d, hu) break end end
+    elseif not alive(S.held) or not IsGripped(S.held) then S.held = nil
+    else gripMove(dt, h, d, hu) S.heldV = hv end
+  elseif S.held then
+    if alive(S.held) and S.heldV and len(S.heldV) > .7 then S.throw = {r = S.held, v = mul(S.heldV, setting 'throwPower'), n = 3} end
+    log('GRIP released after', S.grip.t, 's, object travelled', S.grip.moved, 'turned', S.grip.turned, 'worst turn error', S.grip.off, S.grip.sets and 'placed ' .. S.grip.sets .. ' times, kept ' .. (S.grip.kept or 0) or '') S.held = nil
+  end
+  if S.throw then local t = S.throw if alive(t.r) then try('throw', SetVel, t.r, D(t.v)) end t.n = t.n - 1 if t.n <= 0 then S.throw = nil end end
+  S.force = force
+end
+
+-- ------------------------------------------------------------------ frame
+-- The marker only shows what the hand points at, found by the very same call the grip uses. It decides nothing.
+local Targets = fn(ai, 'ai', 'IsRenTargetingRen')
+-- Only writes to the log: what was in front of the hand when a grip took hold of something, and when it did not.
+local function gripLog(dt, force)
+  if floor(force / 4) % 2 < 1 then S.gl = nil return end
+  if not S.gl then S.gl = {t = 0, r = S.target} end local g = S.gl g.t = g.t + dt if g.done or not (S.held or g.t > .6) then return end g.done = true
+  S.gripTries = (S.gripTries or 0) + 1 if S.gripTries > 150 then return end
+  local r = S.held or g.r local p = alive(r) and U(GetPos(r)) if not p then log('GRIPTRY nothing held, nothing in front of the hand') return end
+  local v = sub(p, S.head) local flatl = sqrt(v.x * v.x + v.z * v.z)
+  log('GRIPTRY', S.held and 'held' or 'NOT held', S.held and S.held ~= g.r and '(another one)' or '', 'up', math.deg(math.atan2(v.y, flatl)), 'deg, away', len(v), 'type', GetType(r), 'mass', GetMass and GetMass(r) or '?', 'person', info(r).char, 'game targets it', Targets and tostring(Targets(S.me, r)) or '?')
+end
+local function markTick(force, list)
+  if S.held or force ~= 0 or setting 'ownMark' <= .5 then return end local ok, x, y, z, dx, dy, dz = vr(4, 0) if not ok then return end
+  local t, q = handTarget(v3(x, y, z), v3(dx, dy, dz), list, true) if not alive(t) then return end
+  local p, a, b = U(GetPos(t)) if Box then a, b = Box(t) a, b = U(a), U(b) end if not (p and a and b) then return end
+  local c, s = mul(add(a, b), .5), sub(b, a) if len(sub(c, p)) < 8 and s.y < 8 then vr(26, c.x, c.y, c.z, s.y * .5, max(s.x, s.z) * .5) end
+end
+local function faceView(dt, force)                               -- standing still, the (hidden) body turns to where the player looks; walking is left to the game
+  local o = S.lastFeet S.lastFeet = S.feet if not o or dt <= 0 or not S.look then return end
+  local v = sub(S.feet, o) if S.steer or S.cine or len(v) / dt > .25 or force ~= 0 or S.held then S.stand = 0 return end S.stand = (S.stand or 0) + dt
+  if S.stand > .25 then local f = U(GetFwd(S.me)) if f and dot(flat(f), S.look) < .94 then SetFwd(S.me, D(S.look)) S.faced = (S.faced or 0) + 1 end end
+end
+-- Blocking and fighting make the game light its own blade. Its "cinematic mode" for sabers hands the blade to scripts: there it stays retracted.
+local CineStart, CineRetract, CineEnd = fn(player, 'player', 'CinematicSaberStart'), fn(player, 'player', 'CinematicSaberRetract'), fn(player, 'player', 'CinematicSaberEnd')
+local function bladeOff()
+  if not CineStart or not CineEnd then return end local want = setting 'hideBlade' > .5 and not (S.cine and not S.cineMine and (S.play or 0) <= 8) and S.n > 45 and alive(S.weapon)
+  if want and not S.bladeOff then S.bladeOff, S.bladeAgain, S.hush = S.n, nil, S.t + 1 CineStart(S.me, false) if CineRetract then CineRetract(S.me) end if (S.bladeLog or 0) < 10 then S.bladeLog = (S.bladeLog or 0) + 1 log('BLADE of the game held back') end
+  elseif want and S.bladeAgain then S.bladeAgain = nil CineStart(S.me, false) if CineRetract then CineRetract(S.me) end S.hush = S.t + 1 log('BLADE of the game held back again after a scene')
+  elseif want and CineRetract and (S.n - S.bladeOff) % 60 == 0 then CineRetract(S.me) S.hush = S.t + .3
+  elseif not want and S.bladeOff then S.bladeOff = nil CineEnd(S.me) if (S.bladeLog or 0) < 10 then S.bladeLog = (S.bladeLog or 0) + 1 log('BLADE given back to the game') end end
+end
+local function body(hidden)
+  bladeOff() if S.hush then if S.t < S.hush then hushGame() else S.hush = nil end end vr(27, hidden and 1 or 0)
+  if S.hidden ~= hidden or hidden then S.hidden = hidden try('hideBody', MakeInvisible, S.me, hidden) if alive(S.weapon) and S.n % 30 == 0 then try('showSaber', MakeInvisible, S.weapon, false) end end
+end
+-- The game's own switch for its HUD, which its cutscenes use too. If nothing disappears, the renderer leaves the pieces out.
+local UI = g'ui' local HudEnable = fn(UI, 'ui', 'hudEnable')
+local function hudTick()
+  local want = setting 'hideHud' > .5
+  if want then
+    if not S.hudOff then S.hudOff, S.hudWas, S.hudBy = S.n, vr(30), nil if S.hudWas >= 60 then S.hudOff = nil return end end
+    if HudEnable and (S.n - S.hudOff) % 15 == 0 then HudEnable(false) end
+    if not S.hudBy and S.n - S.hudOff > 45 then local now = vr(30) if now < 60 then S.hudBy = (now > S.hudWas * .6) and 'renderer' or 'game' log('HUD pieces', S.hudWas, '->', now, 'hidden by the', S.hudBy) end end
+    if S.hudBy == 'renderer' then vr(31) end
+  elseif S.hudOff then S.hudOff = nil if HudEnable then HudEnable(true) end log('HUD back on') end
+end
+local blurFn = {}
+local function blurOff()
+  for _, n in ipairs {'DepthOfFieldFarBlurAmount', 'DepthOfFieldNearBlurAmount'} do local k = 'PushForever' .. n if blurFn[n] == nil then local f = vfx and vfx[k] blurFn[n] = f and guard(k, f) or false end if blurFn[n] then blurFn[n](0) end end
+end
+local function release(quick) if S.camOn then S.camOn = false S.camSet = nil vr(9, 0) vr(10, 0) if alive(S.me) then try('ResetToPlayer', ResetToPlayer, S.me, quick and 0 or .3) end end if not quick then body(false) end end
+-- Which character is being played: the prologue is Darth Vader's. The game answers that itself, by the file the character was made from.
+local function whoAmI(me)
+  local v = IsType and (IsType(me, 'playerDarthVader.actor.xml') or IsType(me, 'darthVader.actor.xml')) and true or false
+  local w = GetWeapon and GetWeapon(me) local vw = IsType and alive(w) and IsType(w, 'lightSaberDarthVader.actor.xml') and true or false
+  local rad, high = nil, nil if Capsule then rad, high = Capsule(me) end S.who = (v or vw) and 1 or 0 vr(34, S.who)
+  log('WHO', S.who == 1 and 'Darth Vader' or 'Starkiller', 'by body', v, 'by weapon', vw, 'usual player file', IsType and IsType(me, 'player.actor.xml'), 'weapon there', alive(w), 'capsule', rad, high)
+end
+local function tick(dt)
+  S.t = S.t + dt S.n = S.n + 1
+  local me = GetPlayer(0) if not alive(me) then S.me = nil S.camSet = nil return end
+  if me ~= S.me then S.me = me S.info, S.prev, S.cut, S.list, S.pool, S.todo, S.n = {}, {}, {}, {}, {}, nil, 0 S.checks, S.near2 = {}, {} S.pooled, S.ltype, S.lok, S.noLaunch, S.lhow = nil, S.ltype, nil, nil, S.lhow S.humming, S.voice, S.cued, S.swing, S.tipWas, S.bladeOff = nil, nil, nil, nil, nil, nil S.weapon, S.held, S.blade, S.camOn, S.force, S.play = nil, nil, nil, nil, 0, 0
+    local x, y, z, p = vr(32, 0) S.goesOn = p and p > 0 and len(sub(U(GetPos(me)), v3(x, y, z))) < 2.5 or false
+    local f = U(GetFwd(me)) vr(8, math.atan2(f.x, f.z), S.goesOn and 1 or 0) whoAmI(me) log('PLAYER', GetName(me), 'at', show(U(GetPos(me)))) S.hudOff = nil
+    -- the options page of the game reloads everything around the player: that is no new start
+    if S.goesOn then S.play = p log('PLAY goes on after', p, 's') end end
+  if S.n == 20 or S.n == 90 then whoAmI(me) end
+  if S.n % 15 == 1 then for _, k in ipairs(KEYS) do set[k] = vr(6, k) end end
+  if S.n % 600 == 0 then S.prev, S.info = {}, {} end
+  S.feet = U(GetPos(me)) S.head = add(S.feet, v3(0, 1.5, 0))
+  local tracking, force, matched, menu, two, flatPic, turned, yawed = vr(2, dt, S.feet.x, S.feet.y, S.feet.z, (not S.cine or S.cineMine or (S.play or 0) > 8 and setting 'stayFirst' > .5) and 1 or 0)
+  local cine = CinePlaying and try('Cinematic', CinePlaying)
+  if not tracking then S.cine = nil release() return end
+  if cine and not S.cine then hum(false) S.cine, S.cineN, S.cineMine = true, 0, false log('CINEMATIC started after', S.play or 0, 's of play') if (S.play or 0) > 8 and setting 'stayFirst' > .5 then vr(15, 6) end release(true) end
+  if cine and not S.cineMine then S.cineN = S.cineN + 1                 -- a scene close to the player in the middle of play is watched from his own eyes; the first steps only find out where its camera stands
+    if S.cineN == 4 and (S.play or 0) > 8 and setting 'stayFirst' > .5 then local e = U(try('GetEye', GetEye)) local far = e and len(sub(e, S.head)) or 999 S.cineMine = far < 14 log('CINEMATIC camera', far, 'm away ->', S.cineMine and 'staying in first person' or 'its own camera') end
+    if S.cineN >= 4 and not S.cineMine then body(false) end
+    if not S.cineMine then S.play = S.cineN > 4 and 0 or S.play vr(32, 1, S.feet.x, S.feet.y, S.feet.z, S.play or 0) return end end
+  if cine and S.cineMine then vr(15, 4) end
+  if S.cine and not cine then S.cine = nil log('CINEMATIC over') S.bladeAgain = true if not S.cineMine then local f = U(GetFwd(me)) if f then vr(33, math.atan2(f.x, f.z)) end end end
+  S.play = (S.play or 0) + dt if S.n % 10 == 0 then vr(32, 1, S.feet.x, S.feet.y, S.feet.z, S.play) end
+  camTick() vr(15, 4) body(setting 'hideBody' > .5 and setting 'hideBody' ~= nil) if not S.cine then pcall(hudTick) end
+  if setting 'noBlur' > .5 and S.n % 60 == 2 then blurOff() end
+  if menu then saberTick(dt, true) pcall(saberSounds, dt, true) return end
+  S.list = scan(S.head, true)
+  if turned then S.blade = nil                                   -- a snap turn is not a swing; in a smooth turn the last blade place turns along
+  elseif S.blade and yawed and abs(yawed) > 1e-4 then local c, n = math.cos(yawed), math.sin(yawed)
+    local function t(a) local x, z = a.x - S.feet.x, a.z - S.feet.z return v3(S.feet.x + x * c + z * n, a.y, S.feet.z + z * c - x * n) end S.blade.a, S.blade.b = t(S.blade.a), t(S.blade.b) end
+  do local f = U(GetFwd(me)) if f then local turn, x, z = vr(11, dt, S.feet.x, S.feet.y, S.feet.z, f.x, f.z) S.steer = turn if turn and x and not S.cine then SetFwd(me, D(v3(x, 0, z))) end end end   -- walking: the body faces where the stick points
+  faceView(dt, force) saberTick(dt) pcall(saberSounds, dt)
+  local list = S.list pcall(cutCheck) pcall(sectorTick)
+  blastTick(dt, force, list) handTick(dt, force, list) markTick(force, list) pcall(gripLog, dt, force)
+  if S.n % 300 == 0 then
+    local e = {} for k, n in pairs(errs) do e[#e + 1] = k .. ':' .. n .. '/' .. (runs[k] or 0) end
+    log('STATUS cam obeyed', S.camOk or 0, 'of', S.camN or 0, 'worst', S.camErr or 0, '| cuts', S.hits, 'deflects', S.deflects, 'body turned', S.faced or 0, '| bolts in flight at once', S.boltMax or 0, 'steps with bolts', S.boltSteps or 0, '| near', #list, 'of', S.nearAll or 0, '| errors', table.concat(e, ' '))
+    S.camOk, S.camN, S.camErr, S.boltMax, S.boltSteps = 0, 0, 0, 0, 0
+  end
+end
+
+local SM = {SCRIPT = 'tfuvr', RUN = true, OnMsg = function() end}
+function SM.Update(self, dt) local ok, e = pcall(tick, rawtype(dt) == 'number' and dt or .033) if not ok then local n = (errs.tick or 0) + 1 errs.tick = n if n <= 5 then log('ERROR tick', e) end end end
+ronin.OnUpdate.tfuvr = SM
+log('script build', BUILD, 'attached to the game update')
+return true

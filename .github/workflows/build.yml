@@ -1,0 +1,28 @@
+name: build
+on:
+  push:
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686-posix libopenxr-dev zip
+      - run: sh build.sh
+      - name: Pack
+        run: |
+          mkdir -p dist && cp -r mod/. dist/ && cp d3d9.dll LICENSE dist/ && mv dist/LICENSE dist/tfuvr/LICENSE.txt
+          cd dist && zip -r "../ApprenticeVR-${GITHUB_REF_NAME//\//-}.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ApprenticeVR
+          path: dist/
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          mv "ApprenticeVR-$GITHUB_REF_NAME.zip" "ApprenticeVR-${GITHUB_REF_NAME#v}.zip"
+          gh release create "$GITHUB_REF_NAME" "ApprenticeVR-${GITHUB_REF_NAME#v}.zip" --title "ApprenticeVR ${GITHUB_REF_NAME#v}" --notes-file CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
