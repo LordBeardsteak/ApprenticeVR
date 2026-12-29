@@ -30,12 +30,10 @@ CONTROLS
     A = A    left X = B    right B = X    left Y = Y    side to side = left stick
   Left stick held in = block. Right stick: short click = blade on or off, held in = lock on
 
-TEST 37, ABOUT 6 MINUTES
-  1. Hold the menu button for half a second. The VR menu should open in front of you.
-  2. Press it shortly: the pause menu. Left and right grip should turn its pages.
-  3. Prologue: hold Y at an enemy. No lightning from Darth Vader's hand.
-  4. Prologue: cut the big Wookiees, also while they attack. One that gets no hurt then should fall a moment later.
-  5. Prologue boss: the finishing move in third person. Take your hands off the buttons for 20 seconds. Does it go on by itself?
+TEST 38, ABOUT 8 MINUTES
+  1. Grip lesson: hold the crate and swing it right, left, up and down with your hand. The lesson should count it.
+  2. Finish the training room and go on into the first TIE factory level.
+  3. Prologue boss: the finishing move. Take your hands off the buttons. It should go through, without a cross over the prompt.
 
 NEW SLIDERS  Blade length, where the blade starts, blade colour (0 blue 1 green 2 red 3 purple 4 yellow 5 orange 6 white 7 cyan), blade glow.
 

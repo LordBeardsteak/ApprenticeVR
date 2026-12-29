@@ -19,7 +19,7 @@ struct CamReq { V3 enginePos; Base base; uint32_t id; };
 void camPush(const CamReq&); extern Base g_base; extern std::atomic<bool> g_modeA;
 extern float g_matchPct; extern std::atomic<uint32_t> g_frame; extern V3 g_engineEye,g_engineFwd; extern std::atomic<int> g_flat;
 // ---- input / menu
-struct QtePad{int btn=0;float lx=0;bool grip=false;uint32_t at=0;}; extern QtePad g_qte; extern std::mutex g_qteMx; extern std::atomic<int> g_qteOn; extern std::atomic<uint32_t> g_qteAt;   // answers to quick-time events
+struct QtePad{int btn=0;float lx=0;bool grip=false;uint32_t at=0,his=0,lesson=0;float rx=0,ry=0;}; extern QtePad g_qte; extern std::mutex g_qteMx; extern std::atomic<int> g_qteOn; extern std::atomic<uint32_t> g_qteAt;   // answers to quick-time events
 struct PadOut { WORD btn=0; BYTE lt=0,rt=0; SHORT lx=0,ly=0,rx=0,ry=0; };
 void inputInstall(); void inputUpdate(float dt); extern std::atomic<int> g_force;   // bits: 1 push 2 lightning 4 grip
 extern std::atomic<bool> g_menuOpen; bool menuDraw(uint32_t*px,int w,int h); void menuInput(const Hands&h,float dt); extern std::atomic<float> g_turn;

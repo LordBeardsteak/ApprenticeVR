@@ -130,7 +130,8 @@ static int api(LS*L){
  case 33:g_yaw=num(2);g_yawSet=true;break;   // after a scene with its own camera: look where the player stands facing
  case 35:pushN(L,(float)g_worldDraws.load());break;   // how many pieces of the world were in the last picture
  case 34:g_who=(int)num(2);break;
- case 36:{std::lock_guard<std::mutex> l(g_qteMx);g_qte.btn=(int)num(2);g_qte.lx=num(3);g_qte.grip=num(4)>.5f;g_qte.at=GetTickCount();break;}   // a button prompt answered by the mod
+ case 36:{std::lock_guard<std::mutex> l(g_qteMx);g_qte.btn=(int)num(2);g_qte.lx=num(3);g_qte.grip=num(4)>.5f;g_qte.at=GetTickCount();pushB(L,GetTickCount()-g_qte.his<700);break;}   // a button prompt answered by the mod
+ case 38:{std::lock_guard<std::mutex> l(g_qteMx);g_qte.rx=num(2);g_qte.ry=num(3);g_qte.lesson=GetTickCount();break;}   // the training room: the hand moves what the sticks should
  case 37:g_qteOn=(int)num(2);g_qteAt=GetTickCount();break;   // a prompt is running: 1 buttons, 2 both sticks
  case 8:if(num(3)<.5f)g_yaw=num(2);g_yawSet=true;g_glance=240;g_newPlayer=true;break;
  }

@@ -105,7 +105,9 @@ void inputUpdate(float dt){
  // Grip pressed in the very moment the raised-blade block lets go is another move to the game (7 of 38 grips worked, against 41 of 46 otherwise): let go first, then grip.
  {static float off=9;static bool on=false;off=p.lt?0:off+dt;if(!grab)on=false;else if(!on&&(off>=.12f||clkT[0]>.12f)){on=true;}if(on)p.rt=255;}
  // A button prompt is running. By hand: nothing of the mod's own gets in between. Answered by the mod: only its answer reaches the game.
+ {std::lock_guard<std::mutex> l(g_qteMx);if(grab&&GetTickCount()-g_qte.lesson<150){p.lx=ax(h.sx[0]);p.ly=ax(h.sy[0]);p.rx=ax(g_qte.rx);p.ry=ax(g_qte.ry);}}   // the grip lessons of the training room
  {const uint32_t tick=GetTickCount();if(qon){p.lt=clkT[0]>.12f?255:0;if(qon==2){p.lx=ax(h.sx[0]);p.ly=ax(h.sy[0]);p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}std::lock_guard<std::mutex> l(g_qteMx);
-   if(tick-g_qte.at<150){PadOut o;o.btn=(WORD)(g_qte.btn|(p.btn&0x0010));o.lx=ax(g_qte.lx);o.rt=g_qte.grip?255:0;p=o;}}}
+   if(tick-g_qte.at<150&&(h.a||h.b||h.x||h.y))g_qte.his=tick;   // the player's own buttons go first
+   if(tick-g_qte.at<150&&tick-g_qte.his>=700){PadOut o;o.btn=(WORD)(g_qte.btn|(p.btn&0x0010));o.lx=ax(g_qte.lx);o.rt=g_qte.grip?255:0;p=o;}}}
  std::lock_guard<std::mutex> l(g_padMx);g_pad=p;}
 BOOL WINAPI DllMain(HINSTANCE m,DWORD r,LPVOID){if(r==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(m);InitializeCriticalSection(&g_cs);g_mainThread=GetCurrentThreadId();char e[MAX_PATH];GetModuleFileNameA(0,e,MAX_PATH);char*s=strrchr(e,'\\');bool game=s&&!_stricmp(s+1,"SWTFU.exe");if(!game)return TRUE;*s=0;snprintf(g_dir,MAX_PATH,"%s\\tfuvr",e);CreateDirectoryA(g_dir,0);char p[MAX_PATH+40];snprintf(p,sizeof p,"%s\\logs",g_dir);CreateDirectoryA(p,0);snprintf(p,sizeof p,"%s\\pictures",g_dir);CreateDirectoryA(p,0);SYSTEMTIME t;GetLocalTime(&t);snprintf(p,sizeof p,"%s\\logs\\build%02d_%04d%02d%02d_%02d%02d%02d.log",g_dir,TFUVR_BUILD,t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);g_log=fopen(p,"w");logf("TFU VR build %d, version " TFUVR_VERSION,TFUVR_BUILD);AddVectoredExceptionHandler(0,onCrash);leftovers();luaInstall();inputInstall();}return TRUE;}
