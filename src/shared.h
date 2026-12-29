@@ -30,7 +30,7 @@ extern std::atomic<float> g_periodMs;                                           
 // ---- lua
 float steerStick(float angle,float&out); void steerIdle();                               // how much of the stick to pass on (0 while stopping to turn round)
 extern std::atomic<float> g_fovMul; extern std::atomic<int> g_holdView; extern std::atomic<uint32_t> g_heldFrame; // wider game camera when the eyes need it; pictures to keep the last view; last step with an object in the grip
-extern std::atomic<int> g_who; extern V3 g_heldPos; extern float g_heldMid; extern std::atomic<bool> g_bladeOn; extern std::atomic<uint32_t> g_personFrame,g_guardFrame; extern std::atomic<bool> g_twoHand; extern std::atomic<int> g_partCount; extern std::atomic<bool> g_newPlayer; // left hand on the saber too; pieces of the game's hilt we hold
+extern std::atomic<int> g_who,g_worldDraws; extern V3 g_heldPos; extern float g_heldMid; extern std::atomic<bool> g_bladeOn; extern std::atomic<uint32_t> g_personFrame,g_guardFrame; extern std::atomic<bool> g_twoHand; extern std::atomic<int> g_partCount; extern std::atomic<bool> g_newPlayer; // left hand on the saber too; pieces of the game's hilt we hold
 extern std::atomic<uint32_t> g_hudGone; extern std::atomic<int> g_uiCount;                                               // interface pieces in the last picture: many = a game menu is open
 void luaInstall(); void luaStats(char*out,int n);
 extern char g_dir[MAX_PATH];

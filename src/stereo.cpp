@@ -18,11 +18,11 @@ static HMODULE g_real; static VT O;                       // original device met
 static const GUID kIID9Ex={0x02177241,0x69FC,0x400C,{0x8F,0xF1,0x93,0xA4,0x4D,0xF6,0x86,0x1D}};
 static const GUID kTwin={0x7f1d2a90,0x5b1e,0x4c55,{0x9a,1,0x33,0x70,0x12,0xee,0x54,1}};
 static bool g_ex=false,g_stereo=false; static UINT g_bbW,g_bbH; static IDirect3DSurface9 *g_bb,*g_bbR;
-std::atomic<uint32_t> g_frame{0}; std::atomic<uint32_t> g_hudGone{0}; std::atomic<int> g_uiCount{0},g_partCount{0}; std::atomic<bool> g_newPlayer{false}; std::atomic<int> g_who{0}; std::atomic<bool> g_modeA{false}; std::atomic<int> g_flat{1}; float g_matchPct=0; V3 g_engineEye,g_engineFwd{0,0,1};
+std::atomic<uint32_t> g_frame{0}; std::atomic<uint32_t> g_hudGone{0}; std::atomic<int> g_uiCount{0},g_partCount{0}; std::atomic<bool> g_newPlayer{false}; std::atomic<int> g_who{0},g_worldDraws{0}; std::atomic<bool> g_modeA{false}; std::atomic<int> g_flat{1}; float g_matchPct=0; V3 g_engineEye,g_engineFwd{0,0,1};
 Base g_base; static std::mutex g_ringMx; static CamReq g_ring[32]; static int g_ringN=0;
 void camPush(const CamReq&r){std::lock_guard<std::mutex> l(g_ringMx);g_ring[g_ringN++%32]=r;}
 // ------------------------------------------------------------------------------------------------ shader facts
-struct ShInfo { short w2l=-1,w2lN=0,l2wN=0,w2p=-1,l2p=-1,cam=-1,scr=-1,lp=-1,lpN=0,l2w=-1,mblur=-1,refl=-1,boneR=-1,boneN=0,sh=-1,shN=0; bool hasProj=false,bones=false; };
+struct ShInfo { short w2l=-1,w2lN=0,l2wN=0,w2p=-1,l2p=-1,cam=-1,scr=-1,lp=-1,lpN=0,l2w=-1,mblur=-1,refl=-1,boneR=-1,boneN=0,sh=-1,shN=0; bool hasProj=false,bones=false,spark=false; };
 static std::unordered_map<void*,ShInfo> g_vs,g_ps; static std::set<std::string> g_oddNames; static std::unordered_map<void*,std::string> g_nm; static int g_trace=0;
 static ShInfo parseCtab(const DWORD*f,std::string*names){
  ShInfo s;const DWORD*t=f+1;
@@ -38,6 +38,9 @@ static ShInfo parseCtab(const DWORD*f,std::string*names){
     break;}
    t+=1+n;}
   else t+=1+((*t>>24)&15);}
+ // The game's lightning calls its matrix "local to world", but it goes straight to the screen (four rows, nothing after it). Taken for what its name says,
+ // it was drawn at the same spot in both eyes (build 34, picture 2739).
+ if(!s.hasProj&&s.l2w>=0&&s.l2wN>=4){s.l2p=s.l2w;s.l2w=-1;s.l2wN=0;s.hasProj=s.spark=true;}
  return s;}
 // ------------------------------------------------------------------------------------------------ mirrored state
 static struct { bool sq; IDirect3DSurface9*rt[4],*rtR[4],*ds,*dsR; IDirect3DBaseTexture9*tex[20],*texR[20]; D3DVIEWPORT9 vp; RECT sc; ShInfo vs,ps; void*vsP,*psP; float vc[256][4],pc[224][4]; } S;
@@ -208,7 +211,7 @@ H(HRESULT) hFreq(DEV d,UINT i,UINT v){RO(R_FREQ,U32(i),U32(v))return O.SetStream
 H(HRESULT) hIdx(DEV d,IDirect3DIndexBuffer9*v){g_ib=v;RO(R_IB,U32(keep(v)))return O.SetIndices(d,v);}
 H(HRESULT) hXf(DEV d,D3DTRANSFORMSTATETYPE t,const D3DMATRIX*m){if(R.on&&m){rw(R_XF);rw(t);rb(m,64);}return O.SetTransform(d,t,m);}
 H(HRESULT) hClip(DEV d,DWORD i,const float*p){if(R.on&&p){rw(R_CLIP);rw(i);rb(p,16);}return O.SetClipPlane(d,i,p);}
-H(HRESULT) hCreateVS(DEV d,const DWORD*f,IDirect3DVertexShader9**o){HRESULT r=O.CreateVertexShader(d,f,o);if(SUCCEEDED(r)&&o){std::string n;ShInfo s=parseCtab(f,&n);g_vs[*o]=s;g_nm[*o]=n.substr(0,110);static int k=0;if(s.hasProj&&k++<4)logf("SHADER world c%d local c%d camera c%d (expected 204/196/208)",s.w2p,s.l2p,s.cam);if(!s.hasProj&&g_oddNames.size()<60&&g_oddNames.insert(n).second)logf("SHADER vs without engine camera: %s",n.c_str());}return r;}
+H(HRESULT) hCreateVS(DEV d,const DWORD*f,IDirect3DVertexShader9**o){HRESULT r=O.CreateVertexShader(d,f,o);if(SUCCEEDED(r)&&o){std::string n;ShInfo s=parseCtab(f,&n);g_vs[*o]=s;g_nm[*o]=n.substr(0,110);if(s.spark){static int z=0;if(z++<2)logf("SHADER lightning: its matrix goes straight to the screen, corrected for each eye");}static int k=0;if(s.hasProj&&k++<4)logf("SHADER world c%d local c%d camera c%d (expected 204/196/208)",s.w2p,s.l2p,s.cam);if(!s.hasProj&&g_oddNames.size()<60&&g_oddNames.insert(n).second)logf("SHADER vs without engine camera: %s",n.c_str());}return r;}
 H(HRESULT) hCreatePS(DEV d,const DWORD*f,IDirect3DPixelShader9**o){HRESULT r=O.CreatePixelShader(d,f,o);if(SUCCEEDED(r)&&o){std::string n;g_ps[*o]=parseCtab(f,&n);g_nm[*o]=n.substr(0,110);}return r;}
 H(HRESULT) hSetRT(DEV d,DWORD i,IDirect3DSurface9*s){if(i<4&&S.rt[i]==s&&i)return O.SetRenderTarget(d,i,s);flush();if(!i&&S.rt[0]!=s)maybeInject(d);HRESULT r=O.SetRenderTarget(d,i,s);if(SUCCEEDED(r)&&i<4){if(!i&&S.rt[0]!=s){g_sceneN=0;D3DSURFACE_DESC q;S.sq=s&&s!=g_bb&&SUCCEEDED(IDirect3DSurface9_GetDesc(s,&q))&&q.Width==q.Height&&q.Width>=128;g_sceneRt=s&&s!=g_bb&&SUCCEEDED(IDirect3DSurface9_GetDesc(s,&q))&&q.Width==g_bbW&&q.Height==g_bbH&&q.Format!=D3DFMT_R32F;}S.rt[i]=s;S.rtR[i]=s==g_bb?g_bbR:twinOf(s);if(!i){O.GetViewport(d,&S.vp);O.GetScissorRect(d,&S.sc);}}return r;}
 H(HRESULT) hSetDS(DEV d,IDirect3DSurface9*s){if(s!=S.ds){flush();maybeInject(d);}HRESULT r=O.SetDepthStencilSurface(d,s);if(SUCCEEDED(r)){S.ds=s;S.dsR=twinOf(s);}return r;}
@@ -375,7 +378,7 @@ static void frameEnd(DEV d){if(g_needView)newView();
  if(++inMode==(mode==2?90u:45u)&&traces<6&&mode>0){traces++;g_trace=400;logf("TRACE of one %s frame:",mode==2?"gameplay":"menu");if(g_bb&&g_bbR&&g_stereo)savePics(g_frame);}(void)last3;
  if(acc>=5){char l[256],k[96];luaStats(l,sizeof l);inputStats(k,sizeof k);uint32_t t=g_match+g_miss;g_matchPct=t?100.f*g_match/t:0;logf("F%u %.0f fps %s draws=%u both=%u world=%u ui=%u hud=%u mono=%u badVP=%u noDS=%u sb=%u light L%.1f R%.1f | cam followed %.0f%% eng=(%.2f %.2f %.2f) | %s | %s",(unsigned)g_frame,fr/acc,mode==2?"3D":mode?"MENU":"FLAT",N.draws,N.both,N.world,N.ui,N.hud,N.mono,N.badVP,N.noDS,N.stateBlk,g_bb?bright(d,g_bb):-1,g_bbR?bright(d,g_bbR):-1,g_matchPct,g_engineEye.x,g_engineEye.y,g_engineEye.z,l,k);logf("VIEW eyes need %.2f x %.2f, the game's camera covers %.2f x %.2f, widened %.2f",g_vNeed[0],g_vNeed[1],g_vHas[0],g_vHas[1],(float)g_fovMul);logf("SMOOTH %s: %.0f extra pictures/s, %.1f ms each, may use %.0f ms, game step %.1f ms (own work+sleep %.1f), passes kept %u, refilled buffers %u textures %u, skipped %u | SABER %s, put into %u of %u pictures, parts of the game's own: %u known %u hidden",g_smoothOn?"on":"off",T.extra/acc,T.extra?T.xms/T.extra:0,g_budget,g_frameAvg,g_work,(unsigned)FR.size(),T.hazard,T.texHaz,T.bad,FX.saber?"in hand":"not shown",T.inj,(unsigned)fr,(unsigned)g_part.size(),g_whid);g_whid=0;logf("TIME per frame: passes %.0f, replayed draws %.0f, capture %.2f ms, replay %.2f ms, gpu wait %.2f ms, hand-over %.2f ms, lock flushes %.1f",(double)T.seg/fr,(double)T.replayed/fr,T.cap/fr,T.rep/fr,T.wait/fr,T.share/fr,(double)T.lockFlush/fr);memset(&T,0,sizeof T);texStats();g_match=g_miss=0;acc=0;fr=0;}
  if(vrRunning()){static DWORD t0=0;DWORD t=GetTickCount();if(t-t0<11&&t>=t0)Sleep(11-(t-t0));t0=GetTickCount();}      // no vsync any more: stop intros racing at thousands of frames a second
- weaponLearn();NL=N;g_uiCount=(int)N.ui;memset(&N,0,sizeof N);inputUpdate(dt);}
+ weaponLearn();NL=N;g_uiCount=(int)N.ui;g_worldDraws=(int)N.world;memset(&N,0,sizeof N);inputUpdate(dt);}
 static void newView(){                                                       // the newest head and hand positions for the next picture
  g_needView=false;g_vid++;static double last=0;double t=msNow();float dt=(float)clampf((float)(t-last),0,100);last=t;
  {std::lock_guard<std::mutex> k(g_viewMx);g_lat=g_view;g_latRec=g_recenter;}

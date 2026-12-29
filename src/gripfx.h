@@ -2,7 +2,7 @@
 // The game has no switch for them, so they are recognised: see-through draws that only ever appear while gripping.
 static std::set<std::pair<void*,void*>> g_fxSeen,g_fxGrip; static uint32_t g_fxHid=0,g_fxLast=0; static bool g_fxAny=false;
 static bool gripFx(){                                                       // true = do not draw this
- if(g_replay||cfg.gripFx||!g_sceneRt||!g_ab||S.vs.bones||!S.vs.hasProj||!S.tex[0]||!g_lat.tracking||g_flat)return false;
+ if(g_replay||cfg.gripFx||!g_sceneRt||!g_ab||S.vs.bones||S.vs.spark||!S.vs.hasProj||!S.tex[0]||!g_lat.tracking||g_flat)return false;
  if(g_force&4){g_fxLast=g_frame;g_fxAny=true;}const bool grip=g_fxAny&&g_frame-g_fxLast<75;                                  // the last wisps fade for a while after letting go
  std::pair<void*,void*> k{S.tex[0],S.psP};if(!grip){if(g_fxSeen.size()<20000)g_fxSeen.insert(k);return false;}
  if(g_fxGrip.count(k)){g_fxHid++;return true;}if(g_fxSeen.count(k))return false;
@@ -16,7 +16,7 @@ static void fxNewLevel(){g_fxSeen.clear();g_fxGrip.clear();g_fxAny=false;}
 // near the player or in the direction of the push. A thing that is also seen at other times belongs to the game and stays.
 static std::set<std::pair<void*,void*>> g_pxSeen,g_pxPush,g_pxKept; static uint32_t g_pxLast=0,g_pxZap=0; static V3 g_pxDir{0,0,1};
 static bool pushFx(){
- if(g_replay||cfg.pushFx||!g_sceneRt||!g_ab||S.vs.bones||!S.vs.hasProj||!S.tex[0]||!g_lat.tracking||g_flat)return false;
+ if(g_replay||cfg.pushFx||!g_sceneRt||!g_ab||S.vs.bones||S.vs.spark||!S.vs.hasProj||!S.tex[0]||!g_lat.tracking||g_flat)return false;
  const int f=g_force;if(f&1){g_pxLast=g_frame;if(g_latLocal.h.valid[0])g_pxDir=g_useBase.dir(rot(g_latLocal.h.aim[0].q,{0,0,1}));}if(f&6)g_pxZap=g_frame;
  const uint32_t age=g_pxLast?g_frame-g_pxLast:100000;const std::pair<void*,void*> k{S.tex[0],S.psP};
  if(age>=90){if(age>150){g_pxPush.erase(k);if((!g_pxZap||g_frame-g_pxZap>90)&&g_pxSeen.size()<20000)g_pxSeen.insert(k);}return false;}

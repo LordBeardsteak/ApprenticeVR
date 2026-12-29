@@ -128,6 +128,7 @@ static int api(LS*L){
  case 23:pushB(L,n>2&&tagOf(at(a,2))==6&&((uint8_t*)ptrOf(at(a,2)))[6]!=0);break;
  case 24:{char p[MAX_PATH];snprintf(p,MAX_PATH,"%s\\logs\\game_functions.txt",g_dir);FILE*o=fopen(p,"w");if(o){for(auto&k:g_fnMap)fprintf(o,"%08X %s\n",k.first,k.second.c_str());fclose(o);}logf("LUA %u game functions listed",(unsigned)g_fnMap.size());break;}
  case 33:g_yaw=num(2);g_yawSet=true;break;   // after a scene with its own camera: look where the player stands facing
+ case 35:pushN(L,(float)g_worldDraws.load());break;   // how many pieces of the world were in the last picture
  case 34:g_who=(int)num(2);break;
  case 8:if(num(3)<.5f)g_yaw=num(2);g_yawSet=true;g_glance=240;g_newPlayer=true;break;
  }

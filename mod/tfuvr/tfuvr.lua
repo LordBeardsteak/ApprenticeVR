@@ -1,6 +1,6 @@
 -- TFU VR game logic. Runs inside the game's own Lua and uses only its built-in script functions.
 -- Edit and save while the game runs: it reloads within a second.
-local BUILD = 34
+local BUILD = 35
 local G = getfenv(0)
 local function g(n) return rawget(G, n) end
 local ronin, ren, camera, location, physics, game = g'ronin', g'ren', g'camera', g'location', g'physics', g'game'
@@ -66,7 +66,7 @@ local DoDamage, IsDead, IsGripped = fn(game, 'game', 'DoDamage'), fn(game, 'game
 local GetWeapon, IsType, Capsule = findAny 'GetMeleeWeapon', findAny 'IsOfActorType', findAny 'GetCharacterCapsuleRadiusAndHeight'
 local Launch = fn(projectile, 'projectile', 'Launch')
 local CinePlaying = fn(edl, 'edl', 'IsCinematicPlaying')
-local HealthLeft = findAny 'GetHealthFraction'
+local HealthLeft, MaxHealth, SetHealth, Kill = findAny 'GetHealthFraction', fn(game, 'game', 'GetMaxHealth'), fn(game, 'game', 'OverrideHealth'), fn(game, 'game', 'Kill')
 local SectorOf, SectorSeen, SectorShow = findAny 'GetSectorName', findAny 'IsSectorVisible', findAny 'ForceSectorVisible'
 local kProj = physics.collisionFlags and physics.collisionFlags.kProjectile
 local Box do for k, f in pairs(physics) do local l = rawtype(k) == 'string' and string.lower(k) or '' if rawtype(f) == 'function' and (l == 'getaabb' or string.find(l, 'aabb') or string.find(l, 'boundingbox')) and string.sub(l, 1, 3) == 'get' then Box = guard(k, f) log('size function: physics.' .. k) end end end
@@ -80,23 +80,27 @@ log('functions:', table.concat(status, ' ')) log('projectile type bit:', kProj)
 if Gravity then log('gravity:', show(U(Gravity()))) end
 
 -- ------------------------------------------------------------------ state
-local S = {t = 0, n = 0, prev = {}, info = {}, sizes = 0, cut = {}, bolts = {}, pool = {}, near1 = {}, delayed = {}, checks = {}, seen = 0, hits = 0, deflects = 0}
+local S = {t = 0, n = 0, prev = {}, info = {}, sizes = 0, cut = {}, bolts = {}, pool = {}, near1 = {}, delayed = {}, checks = {}, foe = {}, hp = {}, near2 = {}, secOf = {}, seen = 0, hits = 0, deflects = 0}
 local set = {} local function setting(k) return set[k] or 0 end
 local KEYS = {'hideBody', 'noBlur', 'dmgMul', 'minSwing', 'gripReach', 'aimCone', 'gripLift', 'liftPeople', 'liftThings', 'gripDelay', 'gripHeavy', 'gripPull', 'gripTurn', 'throwPower', 'stayFirst', 'blast', 'ownMark', 'hideBlade', 'saberSound', 'saberHum', 'swingSound', 'hideHud', 'keepNear'}
 local function alive(r) return r ~= nil and IsValid(r) end
 local function has(v, bit) return bit and bit > 0 and floor((v or 0) / bit) % 2 >= 1 end
-local function info(r)
-  local i = S.info[r] if i then return i end
-  i = {char = IsChar(r) and true or false} S.info[r] = i
-  if not i.char then i.proj = has(GetType(r), kProj) if i.proj and S.seen < 40 then S.seen = S.seen + 1 log('PROJECTILE seen', (GetName(r))) end end
-  i.r, i.lo, i.hi = .35, 0, 1.8
-  if i.char then                                                  -- how wide and tall somebody is: a big Wookiee keeps the player 1.7 m away from his middle, so a thin post there can never be cut
+-- How wide and tall somebody is: a big Wookiee keeps the player 1.7 m away from his middle, so a thin post there can never be cut.
+local function size(r, i)
+  i.sized = true
     local how, rad, high = 'usual size', nil, nil if Capsule then rad, high = Capsule(r) end
     if rawtype(rad) == 'number' and rawtype(high) == 'number' and rad > .1 and rad < 6 and high > .5 and high < 15 then i.r, i.hi, how = max(.35, rad * .73), max(high, 2 * rad), 'its capsule'
     elseif Box then local a, b = Box(r) a, b = U(a), U(b) local p = U(GetPos(r)) if a and b and a.y > b.y then a, b = b, a end   -- the game gives the upper corner first
       if a and b and p and b.y - a.y > .3 and b.y - a.y < 15 then i.lo, i.hi, how = a.y - p.y, b.y - p.y, 'its box' i.r = max(.35, min(2, (abs(b.x - a.x) + abs(b.z - a.z)) * .16)) end end
     local k = floor(i.r * 10) * 1000 + floor(i.hi * 10) S.sizeSeen = S.sizeSeen or {}
-    if not S.sizeSeen[k] and S.sizes < 30 then S.sizeSeen[k] = true S.sizes = S.sizes + 1 log('CHARACTER height', i.hi - i.lo, 'radius', i.r, 'from', how) end end
+    if not S.sizeSeen[k] and S.sizes < 30 then S.sizeSeen[k] = true S.sizes = S.sizes + 1 log('CHARACTER height', i.hi - i.lo, 'radius', i.r, 'from', how) end
+end
+local function info(r)
+  local i = S.info[r] if i then return i end
+  i = {char = IsChar(r) and true or false} S.info[r] = i
+  if not i.char then i.proj = has(GetType(r), kProj) if i.proj and S.seen < 40 then S.seen = S.seen + 1 log('PROJECTILE seen', (GetName(r))) end end
+  i.r, i.lo, i.hi = .35, 0, 1.8
+  if i.char then size(r, i) end
   return i
 end
 local function isChar(r) return info(r).char end
@@ -206,7 +210,7 @@ local function saberTick(dt, show)
   if not old or dt <= 0 then return end
   S.tipSpeed = len(sub(S.blade.b, old.b)) / dt
   if S.tipSpeed < setting 'minSwing' then return end
-  for _, q in ipairs(S.list) do if q.i.char and (S.cut[q.r] or 0) <= S.t then
+  for _, q in ipairs(S.list) do if (q.i.char or S.foe[q.r]) and (S.cut[q.r] or 0) <= S.t then if not q.i.sized then size(q.r, q.i) end
     local i = q.i local lo, hi = v3(q.p.x, q.p.y + i.lo + min(i.r, .4), q.p.z), v3(q.p.x, q.p.y + max(i.hi - min(i.r, .4), i.lo + .5), q.p.z)
     if len(sub(q.p, p)) < 4 + i.r then for k = 1, 5 do local h = k / 5          -- blade positions between the last frame and this one
       local a, b = add(old.a, mul(sub(S.blade.a, old.a), h)), add(old.b, mul(sub(S.blade.b, old.b), h))
@@ -228,27 +232,57 @@ local function saberTick(dt, show)
   end end
 end
 
--- Did the cut do anything? Some enemies shrug off one kind of damage. Then the same cut is given again as another kind, never stronger.
+-- Did the cut do anything? Some enemies shrug off a kind of damage, or everything a script does to them. First the same cut is given as other kinds, never
+-- stronger. If an enemy has never lost anything to any of them, the health is taken off directly, by the game's own numbers.
 local OTHER = {D_MED, D_LIGHT, dtype('kexplosive', 'kheavy')}
+local FoesIn, FOE, HuntsMe = nil, nil, fn(ai, 'ai', 'IsRenTargetingRen')
+do local so = g'social' if so then local names = {}
+  local function look(t, pre, deep) for k, v in pairs(t) do local ty = rawtype(v) if rawtype(k) == 'string' then
+    if (ty == 'number' or ty == 'string') then names[#names + 1] = pre .. k .. '=' .. tostring(v) if string.find(string.lower(k), 'enem') and FOE == nil then FOE = v end
+    elseif ty == 'table' and deep then look(v, pre .. k .. '.', false) end end end end
+  pcall(look, so, '', true) log('social names:', table.concat(names, ' ')) FoesIn = FOE ~= nil and fn(so, 'social', 'GetAllInRadius') or nil end end
+local function foeTick()                                         -- everybody the game itself counts as an enemy, whatever he is made of
+  if not FoesIn or S.n % 10 ~= 5 then return end local l = FoesIn(S.me, FOE, 15, 64) if rawtype(l) ~= 'table' then return end
+  for k, v in pairs(l) do local x = alive(v) and v or alive(k) and k if x and x ~= S.me then S.foe[x] = true
+    if not info(x).char and not info(x).foeSaid and (S.foeLog or 0) < 20 then info(x).foeSaid = true S.foeLog = (S.foeLog or 0) + 1 size(x, info(x)) log('ENEMY of another build: height', info(x).hi - info(x).lo, 'radius', info(x).r) end end end
+end
+local function hostile(x) return S.foe[x] or HuntsMe and HuntsMe(x, S.me) or S.who == 1 and (info(x).r or 0) > .8 or false end
+local Attr = fn(ren, 'ren', 'AttribGetString')
+local function word(r, k) local v = Attr and Attr(r, k) return rawtype(v) == 'string' and v or '' end
+local function kindOf(r) local h = word(r, 'ai_ability_file') return (string.match(h, '([^/\\]+)%.aiabilities') or h) .. ' of ' .. word(r, 'faction') end   -- for the log: names are empty in this game
+local function say(...) if (S.checkLog or 0) < 90 then S.checkLog = (S.checkLog or 0) + 1 log(...) end end
+local function takeHealth(c)
+  local h = S.hp[c.r] if not h then h = {n = 0, t0 = S.t} S.hp[c.r] = h end h.n = h.n + 1
+  if h.works or not (MaxHealth and SetHealth and Kill) then return end                          -- hurt before: now he is meant to be safe
+  local top = MaxHealth(c.r) if rawtype(top) ~= 'number' or top <= 0 or top > 2e4 then return say('HEALTH untouched, and the game made him unbreakable on purpose', top) end
+  if not hostile(c.r) then return say('HEALTH untouched, and he is no enemy: left alone.', kindOf(c.r), 'full health', top) end
+  local brain = word(c.r, 'ai_brain') local boss = brain == '' and top >= 2000 or string.find(brain, 'Boss') ~= nil if boss and (h.n < 6 or S.t - h.t0 < 15) then return end             -- a boss may be safe for a while on purpose, his fight is told by the game
+  h.left = (h.left or c.left * top) - c.amount
+  if h.left > 0 or boss then h.left = max(h.left, boss and top * .02 or 1) SetHealth(c.r, h.left) else Kill(c.r, S.me) end
+  say('HEALTH taken directly:', kindOf(c.r), h.left, 'left of', top, boss and '(boss)' or '', 'now', HealthLeft(c.r), 'dead', (IsDead(c.r)))
+end
 local function cutCheck()
   for n = #S.checks, 1, -1 do local c = S.checks[n] if S.t >= c.t then
-    local now = alive(c.r) and HealthLeft(c.r) or nil
+    local now = alive(c.r) and HealthLeft(c.r) or nil local h = S.hp[c.r]
     if rawtype(now) ~= 'number' or now < c.left - .0005 or IsDead(c.r) then
-      if (S.checkLog or 0) < 60 then S.checkLog = (S.checkLog or 0) + 1 log('HEALTH after a cut', c.left, '->', now, c.try > 0 and 'with another kind of damage, try ' .. c.try or '') end table.remove(S.checks, n)
-    elseif c.try >= #OTHER then if (S.checkLog or 0) < 60 then S.checkLog = (S.checkLog or 0) + 1 log('HEALTH not changed by any cut, stays', now) end table.remove(S.checks, n)
+      if not (h and h.left) then S.hp[c.r] = {n = 0, t0 = S.t, works = true} end
+      say('HEALTH after a cut', h and '' or kindOf(c.r), c.left, '->', now, c.try > 0 and 'with another kind of damage, try ' .. c.try or '') table.remove(S.checks, n)
+    elseif c.try >= #OTHER or h and h.left then table.remove(S.checks, n) takeHealth(c)
     else c.try = c.try + 1 c.t = S.t + .06 DoDamage(c.r, S.me, c.amount, OTHER[c.try]) end end end
 end
 -- The game leaves out whole parts of a level that its own camera should not be able to see through the doorways between them. With the camera at the
 -- player's head it gets that wrong now and then, and the ground around him is gone for a moment. So the parts he stands in or near are always kept.
 local function sectorTick()
-  if S.n % 8 ~= 3 or setting 'keepNear' <= .5 or not (SectorOf and SectorShow) then return end
-  S.near2 = S.near2 or {} local fresh = 12
-  local function note(n) if rawtype(n) == 'string' and n ~= '' and n ~= 'UNSECTORED' then S.near2[n] = S.t + 3 end end
-  note((SectorOf(S.me)))
-  for _, q in ipairs(S.list or {}) do local i = q.i if i.sec == nil or i.char then if fresh > 0 then fresh = fresh - 1 i.sec = SectorOf(q.r) or false end end note(i.sec) end
-  for n, t in pairs(S.near2) do if S.t > t then S.near2[n] = nil else
-    if SectorSeen and (S.secLog or 0) < 60 and not SectorSeen(n) then S.secLog = (S.secLog or 0) + 1 log('SECTOR', n, 'was left out by the game although the player is in or near it') end
-    SectorShow(n, 1) end end
+  if setting 'keepNear' <= .5 or not (SectorOf and SectorShow) then return end
+  local function note(n) if rawtype(n) == 'string' and n ~= '' and n ~= 'UNSECTORED' and string.sub(n, 1, 1) ~= '(' then if not S.near2[n] and (S.secLog or 0) < 80 then S.secLog = (S.secLog or 0) + 1 log('SECTOR kept:', n) end S.near2[n] = S.t + 30 end end
+  if S.n % 4 == 1 then note((SectorOf(S.me))) local fresh = 25
+    for _, q in ipairs(S.list or {}) do local s = S.secOf[q.r] if s == nil or q.i.char and S.n % 16 == 1 then if fresh > 0 then fresh = fresh - 1 s = SectorOf(q.r) or false S.secOf[q.r] = s end end note(s) end end
+  for n, t in pairs(S.near2) do if S.t > t then S.near2[n] = nil else SectorShow(n, 1) end end    -- every step: a gap of one step is a blink
+  -- for the log: a sudden hole in the picture while the player hardly turned
+  local w = vr(35) or 0 local usual = S.usualDraws or w S.usualDraws = usual + (w - usual) * .1
+  local still = S.lookWas and dot(S.look, S.lookWas) > .998 S.lookWas = S.look
+  if still and usual > 150 and w < usual * .65 and (S.blinkLog or 0) < 40 and S.t > (S.blinkAt or 0) then S.blinkLog = (S.blinkLog or 0) + 1 S.blinkAt = S.t + .5
+    local l = {} for n in pairs(S.near2) do l[#l + 1] = n .. (SectorSeen and SectorSeen(n) and '+' or '-') end log('BLINK pieces', floor(usual), '->', w, 'player in', SectorOf(S.me), 'kept', table.concat(l, ' ')) end
 end
 -- ------------------------------------------------------------------ bolt deflection
 -- ------------------------------------------------------------------ left hand: targeting, push, lightning, grip
@@ -429,7 +463,7 @@ end
 local function tick(dt)
   S.t = S.t + dt S.n = S.n + 1
   local me = GetPlayer(0) if not alive(me) then S.me = nil S.camSet = nil return end
-  if me ~= S.me then S.me = me S.info, S.prev, S.cut, S.list, S.pool, S.todo, S.n = {}, {}, {}, {}, {}, nil, 0 S.checks, S.near2 = {}, {} S.pooled, S.ltype, S.lok, S.noLaunch, S.lhow = nil, S.ltype, nil, nil, S.lhow S.humming, S.voice, S.cued, S.swing, S.tipWas, S.bladeOff = nil, nil, nil, nil, nil, nil S.weapon, S.held, S.blade, S.camOn, S.force, S.play = nil, nil, nil, nil, 0, 0
+  if me ~= S.me then S.me = me S.info, S.prev, S.cut, S.list, S.pool, S.todo, S.n = {}, {}, {}, {}, {}, nil, 0 S.checks, S.near2, S.secOf, S.foe, S.hp = {}, {}, {}, {}, {} S.pooled, S.ltype, S.lok, S.noLaunch, S.lhow = nil, S.ltype, nil, nil, S.lhow S.humming, S.voice, S.cued, S.swing, S.tipWas, S.bladeOff = nil, nil, nil, nil, nil, nil S.weapon, S.held, S.blade, S.camOn, S.force, S.play = nil, nil, nil, nil, 0, 0
     local x, y, z, p = vr(32, 0) S.goesOn = p and p > 0 and len(sub(U(GetPos(me)), v3(x, y, z))) < 2.5 or false
     local f = U(GetFwd(me)) vr(8, math.atan2(f.x, f.z), S.goesOn and 1 or 0) whoAmI(me) log('PLAYER', GetName(me), 'at', show(U(GetPos(me)))) S.hudOff = nil
     -- the options page of the game reloads everything around the player: that is no new start
@@ -458,7 +492,7 @@ local function tick(dt)
     local function t(a) local x, z = a.x - S.feet.x, a.z - S.feet.z return v3(S.feet.x + x * c + z * n, a.y, S.feet.z + z * c - x * n) end S.blade.a, S.blade.b = t(S.blade.a), t(S.blade.b) end
   do local f = U(GetFwd(me)) if f then local turn, x, z = vr(11, dt, S.feet.x, S.feet.y, S.feet.z, f.x, f.z) S.steer = turn if turn and x and not S.cine then SetFwd(me, D(v3(x, 0, z))) end end end   -- walking: the body faces where the stick points
   faceView(dt, force) saberTick(dt) pcall(saberSounds, dt)
-  local list = S.list pcall(cutCheck) pcall(sectorTick)
+  local list = S.list pcall(foeTick) try('cutCheck', cutCheck) try('sectorTick', sectorTick)
   blastTick(dt, force, list) handTick(dt, force, list) markTick(force, list) pcall(gripLog, dt, force)
   if S.n % 300 == 0 then
     local e = {} for k, n in pairs(errs) do e[#e + 1] = k .. ':' .. n .. '/' .. (runs[k] or 0) end
