@@ -18,23 +18,24 @@ CONTROLS
   Left X              force push. Hold for a charged push. A fast push with the left hand also works.
   Left hand drawn back beside the left shoulder, a quarter of a second: charges the push. Push out to let it go.
      The spot can be moved: VR menu, Force, or hold the hand there and choose "Put it where my left hand is".
-  In the game's menus: left stick chooses, A accepts, B goes back
-  A jump    Right trigger dash    B = X button (button prompts, combos)    Menu button = pause
+  In the game's menus: left stick chooses, A accepts, B goes back, left and right grip turn the pages
+  A jump    Right trigger dash    B = X button (button prompts, combos)    Menu button, short = pause
   Left stick move     Right stick turn
-  Both sticks clicked together      VR menu (B closes and saves)
+  Menu button held half a second, or both sticks clicked      VR menu (B closes and saves). It opens where you look.
                                    left stick up/down: move, left/right: categories or settings
                                    right stick left/right: change    A: switch, or back to the default
   Button prompts (finishing moves, saber locks, force locks) are answered by the mod.
+  They are shown in third person, and so are cutscenes (VR menu, View, "First person in cutscenes").
   To press them yourself: VR menu, Combat, "Quick-time events: automatic" off. Then
     A = A    left X = B    right B = X    left Y = Y    side to side = left stick
   Left stick held in = block. Right stick: short click = blade on or off, held in = lock on
 
-TEST 36, ABOUT 6 MINUTES
-  1. Open the VR menu (both sticks clicked). Categories on the left, settings on the right. Everything readable?
-  2. Prologue: cut a big Wookiee. He should fall after one to three good cuts.
-  3. Grip something and hold Y: the ball of sparks should sit on it, the same in both eyes.
-  4. Prologue: walk the way where the ground blinked. Still a blink?
-  5. Prologue boss: when he is weak the finishing move should play to its end without you pressing anything.
+TEST 37, ABOUT 6 MINUTES
+  1. Hold the menu button for half a second. The VR menu should open in front of you.
+  2. Press it shortly: the pause menu. Left and right grip should turn its pages.
+  3. Prologue: hold Y at an enemy. No lightning from Darth Vader's hand.
+  4. Prologue: cut the big Wookiees, also while they attack. One that gets no hurt then should fall a moment later.
+  5. Prologue boss: the finishing move in third person. Take your hands off the buttons for 20 seconds. Does it go on by itself?
 
 NEW SLIDERS  Blade length, where the blade starts, blade colour (0 blue 1 green 2 red 3 purple 4 yellow 5 orange 6 white 7 cyan), blade glow.
 

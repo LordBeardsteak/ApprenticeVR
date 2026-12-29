@@ -71,16 +71,21 @@ void inputInstall(){static int pass=0;{int v=iat("binkw32.dll","_BinkOpen@8",0,(
  logf("HOOK pass %d (1=placed 2=still there 0=missing): pad %d%d%d config %d%d active %d",pass,r[0],r[1],r[2],r[3],r[4],r[5]);}
 void inputUpdate(float dt){
  static bool chord=false,snapped=false,wasOpen=false;static float pushT=0,cool=0,clkT[2]={};ViewState v=viewNow();const Hands&h=v.h;PadOut p;if(!v.tracking)return;
- if(h.clk[0]&&h.clk[1]){if(!chord){chord=true;g_menuOpen=!g_menuOpen;if(!g_menuOpen)cfgSave();logf("MENU %s",g_menuOpen?"open":"closed");}}else if(!h.clk[0]&&!h.clk[1])chord=false;
+ // The VR menu: both sticks clicked, together or shortly one after the other, or the menu button held. A short press of the menu button is the game's pause.
+ static double clkAt[2]={-1e9,-1e9},bladeAt=-1e9;static bool wasClk[2]={},menuUsed=false;static float menuT=0,pauseT=0;const double now=nowMs();bool want=false;pauseT-=dt;
+ {bool edge=false;for(int i=0;i<2;i++){if(h.clk[i]&&!wasClk[i]){clkAt[i]=now;edge=true;}wasClk[i]=h.clk[i];}
+  if((h.clk[0]&&h.clk[1])||(edge&&fabs(clkAt[0]-clkAt[1])<450)){if(!chord){chord=want=true;if(now-bladeAt<700)g_bladeOn=!g_bladeOn;}}else if(!h.clk[0]&&!h.clk[1]&&now-(clkAt[0]>clkAt[1]?clkAt[0]:clkAt[1])>450)chord=false;
+  if(h.menu){menuT+=dt;if(menuT>.5f&&!menuUsed)menuUsed=want=true;}else{if(menuT>0&&!menuUsed&&!g_menuOpen)pauseT=.12f;menuT=0;menuUsed=false;}
+  if(want){g_menuOpen=!g_menuOpen;if(!g_menuOpen)cfgSave();logf("MENU %s by %s",g_menuOpen?"open":"closed",h.menu?"the menu button":"the sticks");}}
  if(g_menuOpen){menuInput(h,dt);wasOpen=true;g_force=0;std::lock_guard<std::mutex> l(g_padMx);g_pad=PadOut();return;}
  if(wasOpen){if(h.a||h.b)return;wasOpen=false;}
  auto ax=[](float x){return (SHORT)(clampf(x,-1,1)*32767);};float sx=h.sx[0],sy=h.sy[0],mag=sqrtf(sx*sx+sy*sy);const bool uiMenu=g_uiCount>=60;
  if(g_frame-g_heldFrame<4&&sy>0){if(sy>fabsf(sx)*.7f)sx=0;sy=0;mag=fabsf(sx);}      // holding an object: forward moves the object, not the player
  if(g_modeA&&!g_flat&&!uiMenu&&cfg.firstPerson&&mag>.2f){float to=0,pass=steerStick(atan2f(sx,sy),to);mag=fminf(mag,1)*pass;sx=mag*sinf(to);sy=mag*cosf(to);}else steerIdle();p.lx=ax(sx);p.ly=ax(sy);
  const int qon=GetTickCount()-g_qteAt<200?g_qteOn.load():0;
- if(qon==2)snapped=true;else if(g_modeA&&!g_flat){if(cfg.snapTurn>0){if(fabsf(h.sx[1])>.6f){if(!snapped){snapped=true;g_turn=g_turn+(h.sx[1]>0?1:-1)*cfg.snapTurn;}}else if(fabsf(h.sx[1])<.3f)snapped=false;}else if(fabsf(h.sx[1])>.15f)g_turn=g_turn+h.sx[1]*140*dt;}else{p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}
+ if(qon==2)snapped=true;else if(g_modeA&&!g_flat&&!uiMenu){if(cfg.snapTurn>0){if(fabsf(h.sx[1])>.6f){if(!snapped){snapped=true;g_turn=g_turn+(h.sx[1]>0?1:-1)*cfg.snapTurn;}}else if(fabsf(h.sx[1])<.3f)snapped=false;}else if(fabsf(h.sx[1])>.15f)g_turn=g_turn+h.sx[1]*140*dt;}else{p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}
  cool-=dt;pushT-=dt;V3 f=rot(h.aim[0].q,{0,0,1});float sp=dot(h.vel[0],f);// left grip: on the hilt = second hand on the saber, anywhere else = force grip. Decided when it is pressed.
- static bool sq=false,two=false,grab=false;bool sqn=h.valid[0]&&h.sqz[0]>(sq?.35f:.6f);if(sqn&&!sq){two=h.valid[1]&&len(h.grip[0].p-h.grip[1].p)<.24f&&!g_flat;grab=!two;if(two)vrHaptic(0,.4f,.04f);}if(!sqn)two=grab=false;sq=sqn;g_twoHand=two;
+ static bool sq=false,two=false,grab=false;bool sqn=!uiMenu&&h.valid[0]&&h.sqz[0]>(sq?.35f:.6f);if(sqn&&!sq){two=h.valid[1]&&len(h.grip[0].p-h.grip[1].p)<.24f&&!g_flat;grab=!two;if(two)vrHaptic(0,.4f,.04f);}if(!sqn)two=grab=false;sq=sqn;g_twoHand=two;
  // Left hand drawn back beside the left shoulder: the push charges, and pushing out lets it go.
  static bool drawn=false;static float drawT=0,held=0,away=0,loose=0,buzz=0;loose-=dt;
  {const V3 a=atShoulder(v);const float e=spot(a),l=len(h.vel[0]);const bool can=cfg.drawPush&&h.valid[0]&&!g_flat&&!uiMenu&&!grab&&!two&&!h.y&&!h.x;
@@ -90,16 +95,17 @@ void inputUpdate(float dt){
  if(h.valid[0]&&!g_flat&&!drawn&&loose<=0&&!grab&&!two&&!h.y&&cool<=0&&sp>cfg.pushSpeed&&sp>.75f*len(h.vel[0])){pushT=.15f;cool=.7f;vrHaptic(0,.7f,.08f);logf("GESTURE push %.1f m/s",sp);}
  bool push=h.x||pushT>0||drawn||loose>0;if((g_flat||uiMenu)&&(h.x||h.b))p.btn|=0x2000;int fb=(push?1:0)|(h.y?2:0)|(grab?4:0)|(drawn?8:0)|(loose>0?16:0);g_force=fb;
  if(g_flat){if(h.sy[0]>.6f)p.btn|=1;if(h.sy[0]<-.6f)p.btn|=2;if(h.sx[0]<-.6f)p.btn|=4;if(h.sx[0]>.6f)p.btn|=8;}
+ if(uiMenu||g_flat){if(h.sqz[0]>.5f)p.btn|=0x0100;if(h.sqz[1]>.5f)p.btn|=0x0200;}   // pages of the game's menus: left and right grip
  if(h.a)p.btn|=0x1000;if(push)p.btn|=0x2000;if(h.y)p.btn|=0x8000;if(!g_flat&&!uiMenu){if(h.trig[1]>.5f)p.btn|=0x0100;if(h.b)p.btn|=0x4000;}else if(h.trig[1]>.5f)p.btn|=0x4000;   // right trigger dashes; B is the X button, for on-screen prompts
- if(h.menu)p.btn|=0x0010;
+ if(pauseT>0)p.btn|=0x0010;
  // Right stick: a short click switches the blade on or off, holding it is the game's lock-on.
- if(!h.clk[1]&&clkT[1]>0&&clkT[1]<.3f&&!chord&&!uiMenu&&!g_flat){g_bladeOn=!g_bladeOn;vrHaptic(1,g_bladeOn?.7f:.4f,.12f);logf("BLADE switched %s",g_bladeOn?"on":"off");}
+ if(!h.clk[1]&&clkT[1]>0&&clkT[1]<.3f&&!chord&&!uiMenu&&!g_flat){g_bladeOn=!g_bladeOn;bladeAt=now;vrHaptic(1,g_bladeOn?.7f:.4f,.12f);logf("BLADE switched %s",g_bladeOn?"on":"off");}
  for(int i=0;i<2;i++)clkT[i]=h.clk[i]&&!chord?clkT[i]+dt:0;{static bool was=false;static uint32_t n=0;const bool g=cfg.guard&&g_bladeOn&&!g_flat&&!uiMenu&&g_guardFrame&&g_frame-g_guardFrame<4&&!fb&&!h.a&&!h.b&&h.trig[1]<.3f&&h.sx[0]*h.sx[0]+h.sy[0]*h.sy[0]<.04f;if(g)p.lt=255;if(g!=was&&n++<60)logf("GUARD %s",g?"up: the game blocks":"down");was=g;}   // standing still only: the game does not let the player walk while it blocks
   if(clkT[0]>.12f)p.lt=255;if(clkT[1]>=(g_flat||uiMenu?.12f:.3f))p.btn|=0x0200;
  // Grip pressed in the very moment the raised-blade block lets go is another move to the game (7 of 38 grips worked, against 41 of 46 otherwise): let go first, then grip.
  {static float off=9;static bool on=false;off=p.lt?0:off+dt;if(!grab)on=false;else if(!on&&(off>=.12f||clkT[0]>.12f)){on=true;}if(on)p.rt=255;}
  // A button prompt is running. By hand: nothing of the mod's own gets in between. Answered by the mod: only its answer reaches the game.
- {const uint32_t now=GetTickCount();if(qon){p.lt=clkT[0]>.12f?255:0;if(qon==2){p.lx=ax(h.sx[0]);p.ly=ax(h.sy[0]);p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}std::lock_guard<std::mutex> l(g_qteMx);
-   if(now-g_qte.at<150){PadOut o;o.btn=(WORD)(g_qte.btn|(p.btn&0x0010));o.lx=ax(g_qte.lx);o.rt=g_qte.grip?255:0;p=o;}}}
+ {const uint32_t tick=GetTickCount();if(qon){p.lt=clkT[0]>.12f?255:0;if(qon==2){p.lx=ax(h.sx[0]);p.ly=ax(h.sy[0]);p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}std::lock_guard<std::mutex> l(g_qteMx);
+   if(tick-g_qte.at<150){PadOut o;o.btn=(WORD)(g_qte.btn|(p.btn&0x0010));o.lx=ax(g_qte.lx);o.rt=g_qte.grip?255:0;p=o;}}}
  std::lock_guard<std::mutex> l(g_padMx);g_pad=p;}
 BOOL WINAPI DllMain(HINSTANCE m,DWORD r,LPVOID){if(r==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(m);InitializeCriticalSection(&g_cs);g_mainThread=GetCurrentThreadId();char e[MAX_PATH];GetModuleFileNameA(0,e,MAX_PATH);char*s=strrchr(e,'\\');bool game=s&&!_stricmp(s+1,"SWTFU.exe");if(!game)return TRUE;*s=0;snprintf(g_dir,MAX_PATH,"%s\\tfuvr",e);CreateDirectoryA(g_dir,0);char p[MAX_PATH+40];snprintf(p,sizeof p,"%s\\logs",g_dir);CreateDirectoryA(p,0);snprintf(p,sizeof p,"%s\\pictures",g_dir);CreateDirectoryA(p,0);SYSTEMTIME t;GetLocalTime(&t);snprintf(p,sizeof p,"%s\\logs\\build%02d_%04d%02d%02d_%02d%02d%02d.log",g_dir,TFUVR_BUILD,t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);g_log=fopen(p,"w");logf("TFU VR build %d, version " TFUVR_VERSION,TFUVR_BUILD);AddVectoredExceptionHandler(0,onCrash);leftovers();luaInstall();inputInstall();}return TRUE;}

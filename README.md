@@ -53,7 +53,9 @@ To remove the mod, delete `d3d9.dll` and the `tfuvr` folder. No game file is cha
 | A | Jump |
 | B | The X button, for on-screen prompts |
 | Left stick, held in | Block |
-| Both sticks clicked together | VR menu (left stick moves, right stick changes) |
+| Left and right grip in the game's menus | Previous and next page |
+| Menu button, short press | Pause |
+| Menu button held, or both sticks clicked | VR menu (left stick moves, right stick changes) |
 
 ## Known limits
 

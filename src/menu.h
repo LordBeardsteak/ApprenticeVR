@@ -5,7 +5,7 @@
 #include <vector>
 struct Cat{const char*name;std::vector<const char*> rows;};   // "#x" = a small heading, "@x" = something to do, anything else = the setting's key
 static const std::vector<Cat>&cats(){static const std::vector<Cat> c={
- {"VIEW",{"@recenter","firstPerson","stayFirst","hideBody","#Size","eyeHeight","worldScale","vaderTall","#Camera offset","camX","camY","camZ"}},
+ {"VIEW",{"@recenter","firstPerson","sceneFirst","hideBody","#Size","eyeHeight","worldScale","vaderTall","#Camera offset","camX","camY","camZ"}},
  {"COMFORT",{"snapTurn","noBlur","#Smoothness","smooth","smoothWorld"}},
  {"COMBAT",{"autoQte","#Attack","dmgMul","minSwing","#Defence","guard"}},
  {"LIGHTSABER",{"#Blade","bladeColor","bladeGlow","sabLength","bladeBase","hideBlade","#Weight","sabWeight","sabStrength","sabWrist","sabDamping","sabBalance","twoHandBoost"}},

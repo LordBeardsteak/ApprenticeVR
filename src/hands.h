@@ -39,7 +39,7 @@ static void hdInit(DEV d){
 static float hYaw(const Pose&h){V3 r=rot(h.q,{1,0,0});return atan2f(-r.z,r.x);}
 // Once per picture: where each hand is, which shape its fingers want, and how the wrist bends towards a guessed elbow.
 static void hdPick(const ViewState&v,const Pose&saber,bool holding,bool show,float dtMs){
- static Steady hst[2];const float dt=clampf(dtMs*.001f,0,.1f),D=(float)M_PI/180;const int f=g_force;HP.hilt=holding;const bool two=g_twoHand&&holding&&v.h.valid[0];HP.second=clampf(HP.second+(two?dt:-dt)*8,0,1);
+ static Steady hst[2];const float dt=clampf(dtMs*.001f,0,.1f),D=(float)M_PI/180;int f=g_force;if(g_who==1&&(f&2))f=(f&~2)|4;HP.hilt=holding;const bool two=g_twoHand&&holding&&v.h.valid[0];HP.second=clampf(HP.second+(two?dt:-dt)*8,0,1);
  for(int h=0;h<2;h++){HP.on[h]=show&&v.h.valid[h];if(!HP.on[h]){hst[h].any=false;continue;}const Pose g=hst[h].step(v.h.grip[h],dt,cfg.handSmooth);V3 x=rot(g.q,{1,0,0}),y=rot(g.q,{0,1,0}),z=rot(g.q,{0,0,1}),at=g.p;
   if(!h){Q4 t=axisAngle({1,0,0},cfg.handPitch*D);at=at+x*cfg.handX+y*cfg.handY+z*cfg.handZ;y=rot(g.q,rot(t,{0,1,0}));z=rot(g.q,rot(t,{0,0,1}));}
   const float s=h?(holding?1.f:0.f):HP.second;if(s>0){                      // on the hilt: along the saber, turned around it the way the controller is held

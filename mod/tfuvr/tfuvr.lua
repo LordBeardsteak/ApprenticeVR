@@ -1,6 +1,6 @@
 -- TFU VR game logic. Runs inside the game's own Lua and uses only its built-in script functions.
 -- Edit and save while the game runs: it reloads within a second.
-local BUILD = 36
+local BUILD = 37
 local G = getfenv(0)
 local function g(n) return rawget(G, n) end
 local ronin, ren, camera, location, physics, game = g'ronin', g'ren', g'camera', g'location', g'physics', g'game'
@@ -82,7 +82,7 @@ if Gravity then log('gravity:', show(U(Gravity()))) end
 -- ------------------------------------------------------------------ state
 local S = {t = 0, n = 0, prev = {}, info = {}, sizes = 0, cut = {}, bolts = {}, pool = {}, near1 = {}, delayed = {}, checks = {}, foe = {}, hp = {}, near2 = {}, secOf = {}, seen = 0, hits = 0, deflects = 0}
 local set = {} local function setting(k) return set[k] or 0 end
-local KEYS = {'hideBody', 'noBlur', 'dmgMul', 'minSwing', 'gripReach', 'aimCone', 'gripLift', 'liftPeople', 'liftThings', 'gripDelay', 'gripHeavy', 'gripPull', 'gripTurn', 'throwPower', 'stayFirst', 'blast', 'ownMark', 'hideBlade', 'saberSound', 'saberHum', 'swingSound', 'hideHud', 'keepNear', 'autoQte'}
+local KEYS = {'hideBody', 'noBlur', 'dmgMul', 'minSwing', 'gripReach', 'aimCone', 'gripLift', 'liftPeople', 'liftThings', 'gripDelay', 'gripHeavy', 'gripPull', 'gripTurn', 'throwPower', 'sceneFirst', 'blast', 'ownMark', 'hideBlade', 'saberSound', 'saberHum', 'swingSound', 'hideHud', 'keepNear', 'autoQte'}
 local function alive(r) return r ~= nil and IsValid(r) end
 local function has(v, bit) return bit and bit > 0 and floor((v or 0) / bit) % 2 >= 1 end
 -- How wide and tall somebody is: a big Wookiee keeps the player 1.7 m away from his middle, so a thin post there can never be cut.
@@ -224,7 +224,7 @@ local function saberTick(dt, show)
           local left = HealthLeft and HealthLeft(q.r)
           DoDamage(q.r, S.me, amount, kind) hitSound(onBlade) S.hits = S.hits + 1
           if rawtype(left) == 'number' and left > 0 and #S.checks < 20 then S.checks[#S.checks + 1] = {r = q.r, t = S.t + .06, left = left, amount = amount, try = 0} end
-          if S.hits <= 40 then log('CUT', GetName(q.r), 'speed', sp, 'damage', amount, 'dead', (IsDead(q.r))) end
+          if S.hits <= 120 then log('CUT', GetName(q.r), 'speed', sp, 'damage', amount, 'dead', (IsDead(q.r))) end
           vr(7, 1, min(.35 + sp * .06, 1), .07)
         end
         break
@@ -251,21 +251,31 @@ local Attr = fn(ren, 'ren', 'AttribGetString')
 local function word(r, k) local v = Attr and Attr(r, k) return rawtype(v) == 'string' and v or '' end
 local function kindOf(r) local h = word(r, 'ai_ability_file') return (string.match(h, '([^/\\]+)%.aiabilities') or h) .. ' of ' .. word(r, 'faction') end   -- for the log: names are empty in this game
 local function say(...) if (S.checkLog or 0) < 90 then S.checkLog = (S.checkLog or 0) + 1 log(...) end end
+-- Killed by a cut, but the game kept him alive: a big Wookiee in the middle of an attack cannot be hurt or killed at all. So it is tried again until he can.
+do local KillAI, MoveState = fn(ai, 'ai', 'KillActor'), fn(ai, 'ai', 'GetCurrentMovesetState')
+function S.finish(r, d)
+  d.n = d.n + 1 SetHealth(r, .01) Kill(r, S.me) if not IsDead(r) then DoDamage(r, S.me, 200, ({D_HEAVY, D_MED, D_LIGHT, OTHER[3] or D_HEAVY})[d.n % 4 + 1]) end
+  if not IsDead(r) and d.t > 2.5 and KillAI then KillAI(r) end
+  if d.n == 1 or IsDead(r) then say('HEALTH last blow, try', d.n, 'after', d.t, 's dead', (IsDead(r)), 'he was in', MoveState and MoveState(r)) end
+end
+function S.dyingTick(dt)
+  for r, d in pairs(S.dying) do d.t = d.t + dt d.w = (d.w or 0) + dt if not alive(r) or IsDead(r) or d.t > 6 then if alive(r) and not IsDead(r) then say('HEALTH he will not die', HealthLeft(r)) end S.dying[r] = nil elseif d.w > .12 then d.w = 0 S.finish(r, d) end end
+end end
 local function takeHealth(c)
   local h = S.hp[c.r] if not h then h = {n = 0, t0 = S.t} S.hp[c.r] = h end h.n = h.n + 1
-  if h.works or not (MaxHealth and SetHealth and Kill) then return end                          -- hurt before: now he is meant to be safe
-  local top = MaxHealth(c.r) if rawtype(top) ~= 'number' or top <= 0 or top > 2e4 then return say('HEALTH untouched, and the game made him unbreakable on purpose', top) end
+  if not (MaxHealth and SetHealth and Kill) then return end local top = MaxHealth(c.r) if rawtype(top) ~= 'number' or top <= 0 or top > 2e4 then return say('HEALTH untouched, and the game made him unbreakable on purpose', top) end
   if not hostile(c.r) then return say('HEALTH untouched, and he is no enemy: left alone.', kindOf(c.r), 'full health', top) end
-  local brain = word(c.r, 'ai_brain') local boss = brain == '' and top >= 2000 or string.find(brain, 'Boss') ~= nil if boss and (h.n < 6 or S.t - h.t0 < 15) then return end             -- a boss may be safe for a while on purpose, his fight is told by the game
+  local brain = word(c.r, 'ai_brain') local boss = brain == '' and top >= 2000 or string.find(brain, 'Boss') ~= nil if h.works and (boss or h.n < 2) then return end   -- hurt before: a boss is meant to be safe now, anybody else only for one cut
+  if boss and (h.n < 6 or S.t - h.t0 < 15) then return end             -- a boss may be safe for a while on purpose, his fight is told by the game
   h.left = (h.left or c.left * top) - c.amount
-  if h.left > 0 or boss then h.left = max(h.left, boss and top * .02 or 1) SetHealth(c.r, h.left) else Kill(c.r, S.me) end
+  if h.left > 0 or boss then h.left = max(h.left, boss and top * .02 or 1) SetHealth(c.r, h.left) else S.dying[c.r] = S.dying[c.r] or {t = 0, n = 0} S.finish(c.r, S.dying[c.r]) end
   say('HEALTH taken directly:', kindOf(c.r), h.left, 'left of', top, boss and '(boss)' or '', 'now', HealthLeft(c.r), 'dead', (IsDead(c.r)))
 end
 local function cutCheck()
   for n = #S.checks, 1, -1 do local c = S.checks[n] if S.t >= c.t then
     local now = alive(c.r) and HealthLeft(c.r) or nil local h = S.hp[c.r]
     if rawtype(now) ~= 'number' or now < c.left - .0005 or IsDead(c.r) then
-      if not (h and h.left) then S.hp[c.r] = {n = 0, t0 = S.t, works = true} end
+      if not (h and h.left) then S.hp[c.r] = {n = 0, t0 = S.t, works = true} elseif rawtype(now) == 'number' and MaxHealth then h.left = min(h.left, now * (MaxHealth(c.r) or 100)) end
       say('HEALTH after a cut', h and '' or kindOf(c.r), c.left, '->', now, c.try > 0 and 'with another kind of damage, try ' .. c.try or '') table.remove(S.checks, n)
     elseif c.try >= #OTHER or h and h.left then table.remove(S.checks, n) takeHealth(c)
     else c.try = c.try + 1 c.t = S.t + .06 DoDamage(c.r, S.me, c.amount, OTHER[c.try]) end end end
@@ -382,6 +392,7 @@ local function handTick(dt, force, list)
     if (S.force == 0 or loose and floor(S.force / 16) % 2 < 1) and (S.aimLog or 0) < 30 then S.aimLog = (S.aimLog or 0) + 1 log('POWER', force, 'hand', show(d), 'target', t and GetName(t) or 'none') end
     S.target = t
   elseif S.held then S.target = nil end
+  if S.who == 1 then bolt = false end                              -- Darth Vader's power there is a choke, no lightning
   if bolt then local t = alive(S.target) and U(GetPos(S.target)) local i = t and info(S.target)     -- drawn from the left hand by the mod
     local to = t and v3(t.x, t.y + (i.lo + i.hi) * .55, t.z) local by = 'person'
     if alive(S.held) then local p = U(GetPos(S.held)) to = p and centre(S.held, p) or to by = 'held'          -- what is in the grip is what gets hit
@@ -440,7 +451,7 @@ end
 -- The game's own switch for its HUD, which its cutscenes use too. If nothing disappears, the renderer leaves the pieces out.
 local UI = g'ui' local HudEnable = fn(UI, 'ui', 'hudEnable')
 local function hudTick()
-  local want = setting 'hideHud' > .5 and not (S.qte and setting 'autoQte' < .5) and (S.sdT or 0) <= 0
+  local want = setting 'hideHud' > .5 and not S.qte and (S.sdT or 0) <= 0
   if want then
     if not S.hudOff then S.hudOff, S.hudWas, S.hudBy = S.n, vr(30), nil if S.hudWas >= 60 then S.hudOff = nil return end end
     if HudEnable and (S.n - S.hudOff) % 15 == 0 then HudEnable(false) end
@@ -463,7 +474,7 @@ end
 -- ------------------------------------------------------------------ quick-time events: finishing moves, saber locks, force locks, the cage
 -- What each stage of a finishing move asks for, as written in the game's own finishing-move data: block = when the window opens, then the buttons
 -- (X saber, B push, A jump, Y lightning; m = tap quickly). A stage without a button only plays.
-do
+;(function()
 local STAGES = {
   ToShadowGuard = 'Stage1 Stage2=0.15YX Stage2_Failure Stage3_Saber Stage3_Push Stage3_Lightning',
   ToEmpPalpatine = 'Stage1=0.6A Stage1Failure Stage2=1.5B Stage2Failure Stage3=2X Stage3Failure Stage4=3B Stage4Failure Stage5',
@@ -501,16 +512,35 @@ local function blocksOf(r, chore)                                   -- a finishi
   local list, n = {}, BlockCount and BlockCount(r, chore) or 0
   for i = 0, min(n or 0, 30) do local b = BlockAt and BlockAt(r, chore, i) if rawtype(b) == 'string' and b ~= '' then list[#list + 1] = {name = b, open = .3, keys = '', new = true} end end
   if #list == 0 then for i = 1, 9 do list[i] = {name = 'Stage' .. i, open = .5, keys = '', new = true} end end return list end
+local MatchState, Mode, State = findAny 'GetButtonMatchTestState', fn(camera, 'camera', 'GetPositionMode'), fn(ai, 'ai', 'GetCurrentMovesetState')
+local ALL = {} for name, line in pairs(STAGES) do ALL[name] = parse(line) end
+local EVERY = {} do local seen = {} for _, l in pairs(ALL) do for _, b in ipairs(l) do if not seen[b.name] then seen[b.name] = true EVERY[#EVERY + 1] = b.name end end end end
+local function playsAny(r, chore, list) if Playing(r, chore) then return true end for _, b in ipairs(list) do if Playing(r, chore, b.name or b) then return true end end end
 local function partner(q)
-  local me, c = S.me, {} local r = Synced and Synced(0) if alive(r) and r ~= me then c[1] = r end for _, o in ipairs(S.list or {}) do c[#c + 1] = o.r end
-  for i = 1, min(#c, 12) do for name, line in pairs(STAGES) do if Playing(c[i], 'FinishingMove_' .. name) then return c[i], 'FinishingMove_' .. name, parse(line) end end end
-  if c[1] and r == c[1] and ChoreNames then local t = ChoreNames(r) if rawtype(t) == 'table' then for _, n in pairs(t) do if rawtype(n) == 'string' and n:find '^FinishingMove_To' then return r, n, blocksOf(r, n) end end end end
-  if q.t > 1 then return me, MASTER, blocksOf(me, MASTER) end
+  local me, c = S.me, {} local r = Synced and Synced(0) if alive(r) and r ~= me then c[1] = r end
+  for _, o in ipairs(S.list or {}) do if (o.i.char or S.foe[o.r]) and o.r ~= c[1] then c[#c + 1] = o.r end end
+  for i = 1, min(#c, 8) do local has = {} local t = ChoreNames and ChoreNames(c[i]) if rawtype(t) == 'table' then for k, n in pairs(t) do n = rawtype(n) == 'string' and n or k if rawtype(n) == 'string' and n:find '^FinishingMove_To' then has[#has + 1] = n end end end
+    if #has > 0 and not q.kind1 then q.kind1 = ALL[has[1]:sub(15)] log('QTE', GetName(c[i]), 'has the finishing move', table.concat(has, ' '), q.kind1 and 'known' or 'not in the list') end
+    for name, l in pairs(ALL) do if playsAny(c[i], 'FinishingMove_' .. name, l) then return c[i], 'FinishingMove_' .. name, l end end
+    for _, n in ipairs(has) do local l = blocksOf(c[i], n) if playsAny(c[i], n, l) then return c[i], n, l end end end
+  if playsAny(me, MASTER, EVERY) then return me, MASTER, q.kind1 or blocksOf(me, MASTER) end
 end
 local function keysFor(b) local k = b.keys for c in ('XBYA'):gmatch '.' do if not k:find(c) then k = k .. c end end return k end
+-- The stage cannot be seen: the buttons are found by trying. With luck the game tells when it waits for one; otherwise they take turns.
+local function other(q) if #q.try < 2 then return 1 end if #q.try == 2 and math.random() < .35 then return q.at end return (q.at + math.random(#q.try - 1) - 1) % #q.try + 1 end   -- by chance: a fixed order can go round in circles with the game's own
+local function blind(q, dt, auto)
+  if not q.try then local l, seen = {}, {} for _, b in ipairs(q.kind1 or {}) do if b.keys then local k = b.keys:sub(1, 1) if not seen[k] then seen[k] = true l[#l + 1] = k end end end if #l == 0 then l = {'B', 'X', 'A', 'Y'} end q.try, q.at, q.bt = l, 1, 0 log('QTE stages not visible, trying', table.concat(l, ' ')) end
+  local m = MatchState and MatchState(S.me) if rawtype(m) ~= 'number' or m < 0 then m = nil end
+  if m ~= q.mWas then if q.mWas == RUNS then log('QTE button', q.try[q.at], 'answer', m) if q.lastKey then q.at = other(q) q.bt = 0 end q.lastKey = nil end q.mWas = m if m then q.sawMatch = true end end
+  if not auto then return end
+  q.bt = q.bt + dt if not q.sawMatch and q.bt > .55 then q.bt = 0 q.at = other(q) end
+  if q.sawMatch and m ~= RUNS then pad() return end
+  if q.bt < .12 then pad() return end tap(q, q.try[q.at], 3, 4) q.lastKey = q.try[q.at]
+end
 local function finisher(q, dt, auto)
-  if not q.who then q.who, q.chore, q.blocks = partner(q) q.on = {} if q.who then log('QTE finishing move', q.chore, 'on', GetName(q.who), 'stages', #q.blocks) end end
-  if not q.who or not alive(q.who) then if auto then pad() end return end
+  if not q.who and S.n % 6 == 0 then q.who, q.chore, q.blocks = partner(q) q.on = {} if q.who then log('QTE finishing move', q.chore, 'on', GetName(q.who), 'stages', #q.blocks) end end
+  if q.t >= (q.say or 0) and q.t < 60 then q.say = q.t + 2 local r = Synced and Synced(0) log('QTE state', State and State(S.me), 'synced with', r, alive(r) and State and State(r), 'camera', Mode and Mode(), 'match', MatchState and MatchState(S.me), 'mash', MashState and MashState(S.me), 'window', OutSig(S.me, 'Out_FinishingMoveWindow'), 'ready', OutSig(S.me, 'Out_FinishingMoveReady'), 'plays', playsAny(S.me, MASTER, EVERY)) end
+  if not q.who or not alive(q.who) then q.who = nil if q.t > 1 then blind(q, dt, auto) elseif auto then pad() end return end
   for _, b in ipairs(q.blocks) do local on = Playing(q.who, q.chore, b.name) and true or false
     if on and not q.on[b] then
       local was = q.cur if was and was.keys and q.pressed then                      -- did the button of the stage before work?
@@ -535,47 +565,61 @@ local function forceLock(q, dt, auto)
   if q.how == 'push' then tap(q, 'B', 2, 1) elseif q.how == 'grip' then pad(0, floor(q.t / .1) % 2 == 0 and 1 or -1, true)
   else local at = rawtype(st) == 'number' and st or (q.t - .04) % .7 q.gap = (q.gap or 9) + 1 if at > .48 and at < .55 and q.gap > 4 then q.gap = 0 end pad(q.gap < 2 and PAD.Y or 0) end   -- the needle is in the red from .50 to .60 s for everyone
 end
+-- Is a finishing move still going on? By the state of the player's figure, by its stages, or, if neither can be read, by asking for the camera now and then:
+-- as long as the finishing move holds it, the game does not give it.
+local function going(q)
+  if q.t < 1.5 then return true end
+  local st = State and State(S.me) if rawtype(st) == 'string' and st:find 'inishing' then q.told = true return true elseif q.told then return false end
+  if q.who and alive(q.who) and playsAny(q.who, q.chore, q.blocks) then q.seen = q.t return true end
+  if q.seen then return q.t - q.seen < .4 end
+  if q.asked then q.asked = nil local e = U(try('GetEye', camera.GetEye)) if e and S.camSet and len(sub(e, S.camSet)) < .1 then return false end
+  elseif q.t - (q.askAt or 0) > .5 then q.askAt = q.t q.asked = true camTick() end
+  return true
+end
 local function which()
   local me = S.me if OutSig and OutSig(me, 'Out_IsSaberLocked') then return 'saber lock' end if OutSig and OutSig(me, 'Out_IsForceLocked') then return 'force lock' end
   if Playing and Playing(me, MASTER) or OutSig and OutSig(me, 'Out_FinishingMoveReady') then return 'finishing move' end
   if MashState and (S.qte or S.n % 5 == 0) and OutSig and OutSig(me, 'Out_Immobilised') and MashState(me) == RUNS then return 'cage' end
 end
-function S.qteTick(dt, force)
-  S.busy = nil local kind = which() local q = S.qte
+function S.qteTick(dt, force, cine)
+  S.busy = nil if cine then S.qte = nil return end local kind = which() local q = S.qte if q and q.kind == 'finishing move' then if going(q) then kind = q.kind else kind = nil q.gone = 9 end end
   if q and q.kind ~= kind then q.gone = (q.gone or 0) + 1 if kind or q.gone > 3 then log('QTE', q.kind, 'over after', q.t, 's') S.qte = nil q = nil else kind = q.kind end elseif q then q.gone = 0 end
   if kind and not q then q = {kind = kind, t = 0, force = force or 0} S.qte = q log('QTE', kind, 'begins,', setting 'autoQte' > .5 and 'answered by the mod' or 'by hand', 'powers held', q.force) end
   if q then q.t = q.t + dt local fine = q.t < (kind == 'finishing move' and 180 or 20) local auto = setting 'autoQte' > .5 and fine S.busy = fine if fine then vr(37, 1) end
-    if not auto and S.hudOff then S.hudOff = nil local ui = g'ui' if ui then try('hudEnable', ui.hudEnable, true) end end   -- the button on the screen has to be seen
+    if S.hudOff then S.hudOff = nil local ui = g'ui' if ui then try('hudEnable', ui.hudEnable, true) end end   -- the button on the screen has to be seen
     if kind == 'finishing move' then finisher(q, dt, auto) elseif kind == 'force lock' then forceLock(q, dt, auto) elseif auto then tap(q, kind == 'cage' and 'B' or 'X', 2, 1) end
     return end
   if S.sd == nil or S.n == 60 then S.sd = Find and Find('StarDestroyerScripts') and true or false if S.sd then log('QTE this is the Star Destroyer battle: both sticks go to the game while it is being pulled') end end
   if S.sd and Axis then local a, b = Axis('MiniGameLeftStickX', 0) or 0, Axis('MiniGameLeftStickY', 0) or 0 if abs(a) + abs(b) > .05 then S.sdT = 60 end S.sdT = (S.sdT or 0) - 1 if S.sdT > 0 then vr(37, 2) end end
 end
-end
+end)()
 local function tick(dt)
   S.t = S.t + dt S.n = S.n + 1
   local me = GetPlayer(0) if not alive(me) then S.me = nil S.camSet = nil return end
-  if me ~= S.me then S.me = me S.info, S.prev, S.cut, S.list, S.pool, S.todo, S.n = {}, {}, {}, {}, {}, nil, 0 S.checks, S.near2, S.secOf, S.foe, S.hp = {}, {}, {}, {}, {} S.pooled, S.ltype, S.lok, S.noLaunch, S.lhow = nil, S.ltype, nil, nil, S.lhow S.humming, S.voice, S.cued, S.swing, S.tipWas, S.bladeOff = nil, nil, nil, nil, nil, nil S.weapon, S.held, S.blade, S.camOn, S.force, S.play = nil, nil, nil, nil, 0, 0
+  if me ~= S.me then S.me = me S.info, S.prev, S.cut, S.list, S.pool, S.todo, S.n = {}, {}, {}, {}, {}, nil, 0 S.checks, S.near2, S.secOf, S.foe, S.hp, S.dying = {}, {}, {}, {}, {}, {} S.pooled, S.ltype, S.lok, S.noLaunch, S.lhow = nil, S.ltype, nil, nil, S.lhow S.humming, S.voice, S.cued, S.swing, S.tipWas, S.bladeOff = nil, nil, nil, nil, nil, nil S.weapon, S.held, S.blade, S.camOn, S.force, S.play = nil, nil, nil, nil, 0, 0
     local x, y, z, p = vr(32, 0) S.goesOn = p and p > 0 and len(sub(U(GetPos(me)), v3(x, y, z))) < 2.5 or false
-    local f = U(GetFwd(me)) vr(8, math.atan2(f.x, f.z), S.goesOn and 1 or 0) whoAmI(me) log('PLAYER', GetName(me), 'at', show(U(GetPos(me)))) S.hudOff, S.qte, S.sd, S.sdT = nil, nil, nil, nil
+    local f = U(GetFwd(me)) vr(8, math.atan2(f.x, f.z), S.goesOn and 1 or 0) whoAmI(me) log('PLAYER', GetName(me), 'at', show(U(GetPos(me)))) S.hudOff, S.qte, S.sd, S.sdT, S.scene, S.busy = nil, nil, nil, nil, nil, nil
     -- the options page of the game reloads everything around the player: that is no new start
     if S.goesOn then S.play = p log('PLAY goes on after', p, 's') end end
   if S.n == 20 or S.n == 90 then whoAmI(me) end
   if S.n % 15 == 1 then for _, k in ipairs(KEYS) do set[k] = vr(6, k) end end
   if S.n % 600 == 0 then S.prev, S.info = {}, {} end
   S.feet = U(GetPos(me)) S.head = add(S.feet, v3(0, 1.5, 0))
-  local tracking, force, matched, menu, two, flatPic, turned, yawed = vr(2, dt, S.feet.x, S.feet.y, S.feet.z, (not S.cine or S.cineMine or (S.play or 0) > 8 and setting 'stayFirst' > .5) and 1 or 0)
+  local tracking, force, matched, menu, two, flatPic, turned, yawed = vr(2, dt, S.feet.x, S.feet.y, S.feet.z, (not S.scene and (not S.cine or S.cineMine or (S.play or 0) > 8 and setting 'sceneFirst' > .5)) and 1 or 0)
   local cine = CinePlaying and try('Cinematic', CinePlaying)
-  try('quickTime', S.qteTick, dt, force)
+  try('quickTime', S.qteTick, dt, force, cine)
   if not tracking then S.cine = nil release() return end
-  if cine and not S.cine then hum(false) S.cine, S.cineN, S.cineMine = true, 0, false log('CINEMATIC started after', S.play or 0, 's of play') if (S.play or 0) > 8 and setting 'stayFirst' > .5 then vr(15, 6) end release(true) end
+  if cine and not S.cine then hum(false) S.cine, S.cineN, S.cineMine = true, 0, false log('CINEMATIC started after', S.play or 0, 's of play') if (S.play or 0) > 8 and setting 'sceneFirst' > .5 then vr(15, 6) end release(true) end
   if cine and not S.cineMine then S.cineN = S.cineN + 1                 -- a scene close to the player in the middle of play is watched from his own eyes; the first steps only find out where its camera stands
-    if S.cineN == 4 and (S.play or 0) > 8 and setting 'stayFirst' > .5 then local e = U(try('GetEye', GetEye)) local far = e and len(sub(e, S.head)) or 999 S.cineMine = far < 14 log('CINEMATIC camera', far, 'm away ->', S.cineMine and 'staying in first person' or 'its own camera') end
+    if S.cineN == 4 and (S.play or 0) > 8 and setting 'sceneFirst' > .5 then local e = U(try('GetEye', GetEye)) local far = e and len(sub(e, S.head)) or 999 S.cineMine = far < 14 log('CINEMATIC camera', far, 'm away ->', S.cineMine and 'staying in first person' or 'its own camera') end
     if S.cineN >= 4 and not S.cineMine then body(false) end
     if not S.cineMine then S.play = S.cineN > 4 and 0 or S.play vr(32, 1, S.feet.x, S.feet.y, S.feet.z, S.play or 0) return end end
   if cine and S.cineMine then vr(15, 4) end
   if S.cine and not cine then S.cine = nil log('CINEMATIC over') S.bladeAgain = true if not S.cineMine then local f = U(GetFwd(me)) if f then vr(33, math.atan2(f.x, f.z)) end end end
   S.play = (S.play or 0) + dt if S.n % 10 == 0 then vr(32, 1, S.feet.x, S.feet.y, S.feet.z, S.play) end
+  if S.busy then                                                    -- a quick-time event is a scene of the game: seen through the game's own camera, with the whole figure
+    if not S.scene then S.scene = true hum(false) S.blade = nil release(true) log('SCENE third person for the', S.qte and S.qte.kind) end body(false) return
+  elseif S.scene then S.scene = nil S.bladeAgain = true local f = U(GetFwd(me)) if f then vr(33, math.atan2(f.x, f.z)) end log('SCENE over, first person again') end
   camTick() vr(15, 4) body(setting 'hideBody' > .5 and setting 'hideBody' ~= nil) if not S.cine then pcall(hudTick) end
   if setting 'noBlur' > .5 and S.n % 60 == 2 then blurOff() end
   if menu then saberTick(dt, true) pcall(saberSounds, dt, true) return end
@@ -585,7 +629,7 @@ local function tick(dt)
     local function t(a) local x, z = a.x - S.feet.x, a.z - S.feet.z return v3(S.feet.x + x * c + z * n, a.y, S.feet.z + z * c - x * n) end S.blade.a, S.blade.b = t(S.blade.a), t(S.blade.b) end
   do local f = U(GetFwd(me)) if f then local turn, x, z = vr(11, dt, S.feet.x, S.feet.y, S.feet.z, f.x, f.z) S.steer = turn if turn and x and not S.cine then SetFwd(me, D(v3(x, 0, z))) end end end   -- walking: the body faces where the stick points
   faceView(dt, force) saberTick(dt) pcall(saberSounds, dt)
-  local list = S.list pcall(foeTick) try('cutCheck', cutCheck) try('sectorTick', sectorTick)
+  local list = S.list pcall(foeTick) try('cutCheck', cutCheck) try('dying', S.dyingTick, dt) try('sectorTick', sectorTick)
   blastTick(dt, force, list) handTick(dt, force, list) markTick(force, list) pcall(gripLog, dt, force)
   if S.n % 300 == 0 then
     local e = {} for k, n in pairs(errs) do e[#e + 1] = k .. ':' .. n .. '/' .. (runs[k] or 0) end
