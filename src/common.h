@@ -4,7 +4,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
-#define TFUVR_BUILD 38
+#define TFUVR_BUILD 40
 #define TFUVR_VERSION "0.1.0"
 struct V3 { float x=0,y=0,z=0; };
 static inline V3 operator+(V3 a,V3 b){return {a.x+b.x,a.y+b.y,a.z+b.z};}

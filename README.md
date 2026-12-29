@@ -63,6 +63,7 @@ To remove the mod, delete `d3d9.dll` and the `tfuvr` folder. No game file is cha
 - Blaster bolts are blocked by the game itself. The angle of your blade does not steer them.
 - People you hold turn with your hand in the picture only. Their shadow stays upright.
 - Sparks, smoke and blaster bolts still move at 30 steps a second.
+- Shadows, trees and distant scenery can flicker in places, mostly in the prologue. Things can pop in and out at the far right edge of the view.
 - The elbows are guessed from your head and hands. Sliders in the VR menu move them.
 
 ## Problems?

@@ -16,7 +16,7 @@ CONTROLS
   Left grip on the hilt      second hand on the saber
   Left Y (hold)       force lightning
   Left X              force push. Hold for a charged push. A fast push with the left hand also works.
-  Left hand drawn back beside the left shoulder, a quarter of a second: charges the push. Push out to let it go.
+  Left hand drawn back beside the left shoulder, a quarter of a second: charges the push. Push out to let it go. The game allows this from the second push rank on.
      The spot can be moved: VR menu, Force, or hold the hand there and choose "Put it where my left hand is".
   In the game's menus: left stick chooses, A accepts, B goes back, left and right grip turn the pages
   A jump    Right trigger dash    B = X button (button prompts, combos)    Menu button, short = pause
@@ -29,11 +29,6 @@ CONTROLS
   To press them yourself: VR menu, Combat, "Quick-time events: automatic" off. Then
     A = A    left X = B    right B = X    left Y = Y    side to side = left stick
   Left stick held in = block. Right stick: short click = blade on or off, held in = lock on
-
-TEST 38, ABOUT 8 MINUTES
-  1. Grip lesson: hold the crate and swing it right, left, up and down with your hand. The lesson should count it.
-  2. Finish the training room and go on into the first TIE factory level.
-  3. Prologue boss: the finishing move. Take your hands off the buttons. It should go through, without a cross over the prompt.
 
 NEW SLIDERS  Blade length, where the blade starts, blade colour (0 blue 1 green 2 red 3 purple 4 yellow 5 orange 6 white 7 cyan), blade glow.
 

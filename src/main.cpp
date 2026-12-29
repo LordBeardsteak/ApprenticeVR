@@ -84,15 +84,23 @@ void inputUpdate(float dt){
  if(g_modeA&&!g_flat&&!uiMenu&&cfg.firstPerson&&mag>.2f){float to=0,pass=steerStick(atan2f(sx,sy),to);mag=fminf(mag,1)*pass;sx=mag*sinf(to);sy=mag*cosf(to);}else steerIdle();p.lx=ax(sx);p.ly=ax(sy);
  const int qon=GetTickCount()-g_qteAt<200?g_qteOn.load():0;
  if(qon==2)snapped=true;else if(g_modeA&&!g_flat&&!uiMenu){if(cfg.snapTurn>0){if(fabsf(h.sx[1])>.6f){if(!snapped){snapped=true;g_turn=g_turn+(h.sx[1]>0?1:-1)*cfg.snapTurn;}}else if(fabsf(h.sx[1])<.3f)snapped=false;}else if(fabsf(h.sx[1])>.15f)g_turn=g_turn+h.sx[1]*140*dt;}else{p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}
- cool-=dt;pushT-=dt;V3 f=rot(h.aim[0].q,{0,0,1});float sp=dot(h.vel[0],f);// left grip: on the hilt = second hand on the saber, anywhere else = force grip. Decided when it is pressed.
+ cool-=dt;pushT-=dt;V3 f=rot(h.aim[0].q,{0,0,1});// left grip: on the hilt = second hand on the saber, anywhere else = force grip. Decided when it is pressed.
  static bool sq=false,two=false,grab=false;bool sqn=!uiMenu&&h.valid[0]&&h.sqz[0]>(sq?.35f:.6f);if(sqn&&!sq){two=h.valid[1]&&len(h.grip[0].p-h.grip[1].p)<.24f&&!g_flat;grab=!two;if(two)vrHaptic(0,.4f,.04f);}if(!sqn)two=grab=false;sq=sqn;g_twoHand=two;
+ // The push gesture: the open hand goes straight out, away from the body. Lifting the hand, the swing up from the hip, reaching for the grip button and the
+ // follow-through of a throw are none.
+ // Where the controller points says nothing here: with the palm out it points up (every push in the logs).
+ static float ran=0,sinceGrab=9;sinceGrab=grab?0:sinceGrab+dt;bool shove=false,launch=false;{const V3 w=h.vel[0],to=h.grip[0].p-v.head.p,hr=rot(v.head.q,{1,0,0}),R=norm(V3{hr.x,0,hr.z}),F{-R.z,0,R.x};
+  const float fs=sqrtf(w.x*w.x+w.z*w.z),tl=sqrtf(to.x*to.x+to.z*to.z),ahead=dot(w,F);const bool out=h.valid[0]&&fabsf(w.y)<.6f*fs&&ahead>.5f*fs&&to.y>-.65f;
+  ran=out&&fs>cfg.pushSpeed*.5f?ran+fs*dt:0;launch=ran>.08f&&fs>cfg.pushSpeed*.8f;
+  shove=ran>.1f&&fs>cfg.pushSpeed&&w.x*to.x+w.z*to.z>.3f*fs*tl&&h.sqz[0]<.2f&&sinceGrab>.4f;
+  static float said=0;said-=dt;static int n=0;if(!out&&said<=0&&n<60&&h.valid[0]&&!grab&&len(w)>cfg.pushSpeed*1.2f){said=1;n++;logf("GESTURE not a push: up %.1f, ahead %.1f, level %.1f m/s, grip button %.1f, controller points up %.2f",w.y,ahead,fs,h.sqz[0],f.y);}}
  // Left hand drawn back beside the left shoulder: the push charges, and pushing out lets it go.
  static bool drawn=false;static float drawT=0,held=0,away=0,loose=0,buzz=0;loose-=dt;
- {const V3 a=atShoulder(v);const float e=spot(a),l=len(h.vel[0]);const bool can=cfg.drawPush&&h.valid[0]&&!g_flat&&!uiMenu&&!grab&&!two&&!h.y&&!h.x;
+ {const V3 a=atShoulder(v);const float e=spot(a),l=len(h.vel[0]);const bool can=cfg.drawPush&&g_canCharge&&h.valid[0]&&!g_flat&&!uiMenu&&!grab&&!two&&!h.y&&!h.x;
   if(!drawn){drawT=can&&loose<=0&&cool<=0&&e<1&&l<.9f?drawT+dt:0;if(drawT>.25f){drawn=true;held=away=buzz=drawT=0;vrHaptic(0,.4f,.05f);logf("CHARGE started, hand %.2f left, %.2f down, %.2f behind (spot %.2f %.2f %.2f size %.2f)",a.x,a.y,a.z,cfg.chargeX,cfg.chargeY,cfg.chargeZ,cfg.chargeSize);}}
   else{held+=dt;away=e<1.3f?0:away+dt;buzz-=dt;if(buzz<=0&&held<1.6f){buzz=.1f;vrHaptic(0,.08f+.25f*held/1.6f,.06f);}
-   if(can&&sp>cfg.pushSpeed*.8f&&sp>.6f*l){drawn=false;loose=.1f;cool=.7f;vrHaptic(0,1,.12f);logf("CHARGE let go after %.1f s, push %.1f m/s",held,sp);}else if(!can||away>1.5f){drawn=false;cool=.4f;logf("CHARGE dropped after %.1f s without a push",held);}}}
- if(h.valid[0]&&!g_flat&&!drawn&&loose<=0&&!grab&&!two&&!h.y&&cool<=0&&sp>cfg.pushSpeed&&sp>.75f*len(h.vel[0])){pushT=.15f;cool=.7f;vrHaptic(0,.7f,.08f);logf("GESTURE push %.1f m/s",sp);}
+   if(can&&launch){ran=0;drawn=false;loose=.1f;cool=.7f;vrHaptic(0,1,.12f);logf("CHARGE let go after %.1f s, push %.1f m/s",held,l);}else if(!can||away>1.5f){drawn=false;cool=.4f;logf("CHARGE dropped after %.1f s without a push",held);}}}
+ if(h.valid[0]&&!g_flat&&!drawn&&loose<=0&&!grab&&!two&&!h.y&&cool<=0&&shove){ran=0;pushT=.15f;cool=.7f;vrHaptic(0,.7f,.08f);logf("GESTURE push %.1f m/s, up %.1f",len(h.vel[0]),h.vel[0].y);}
  bool push=h.x||pushT>0||drawn||loose>0;if((g_flat||uiMenu)&&(h.x||h.b))p.btn|=0x2000;int fb=(push?1:0)|(h.y?2:0)|(grab?4:0)|(drawn?8:0)|(loose>0?16:0);g_force=fb;
  if(g_flat){if(h.sy[0]>.6f)p.btn|=1;if(h.sy[0]<-.6f)p.btn|=2;if(h.sx[0]<-.6f)p.btn|=4;if(h.sx[0]>.6f)p.btn|=8;}
  if(uiMenu||g_flat){if(h.sqz[0]>.5f)p.btn|=0x0100;if(h.sqz[1]>.5f)p.btn|=0x0200;}   // pages of the game's menus: left and right grip

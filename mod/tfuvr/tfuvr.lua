@@ -1,6 +1,6 @@
 -- TFU VR game logic. Runs inside the game's own Lua and uses only its built-in script functions.
 -- Edit and save while the game runs: it reloads within a second.
-local BUILD = 38
+local BUILD = 40
 local G = getfenv(0)
 local function g(n) return rawget(G, n) end
 local ronin, ren, camera, location, physics, game = g'ronin', g'ren', g'camera', g'location', g'physics', g'game'
@@ -602,7 +602,15 @@ local function which()
   if Playing and Playing(me, MASTER) or OutSig and OutSig(me, 'Out_FinishingMoveReady') then return 'finishing move' end
   if MashState and (S.qte or S.n % 5 == 0) and OutSig and OutSig(me, 'Out_Immobilised') and MashState(me) == RUNS then return 'cage' end
 end
+-- Can the push be charged yet? At its first rank the game pushes the moment the button goes down, so drawing the hand back must not press it.
+local InSig = fn(anim, 'animation', 'IsSignalSet')
+local function chargeTick()
+  if S.rank2 or S.n % 5 ~= 0 then return end local v = InSig and InSig(S.me, 'In_CanDoForcePushRank2')
+  if v == nil then if S.rank2 == nil and S.n > 30 then S.rank2 = true log('PUSH rank cannot be read: drawing back charges') vr(39, 1) end return end
+  if v then S.rank2 = true log('PUSH can be charged') vr(39, 1) elseif S.rank2 == nil then S.rank2 = false log('PUSH first rank: drawing the hand back does nothing yet') vr(39, 0) end
+end
 function S.qteTick(dt, force, cine)
+  chargeTick()
   S.busy = nil if cine then S.qte = nil return end local kind = which() local q = S.qte if q and q.kind == 'finishing move' then if going(q) then kind = q.kind else kind = nil q.gone = 9 end end
   if q and q.kind ~= kind then q.gone = (q.gone or 0) + 1 if kind or q.gone > 3 then log('QTE', q.kind, 'over after', q.t, 's') S.qte = nil q = nil else kind = q.kind end elseif q then q.gone = 0 end
   if kind and not q then q = {kind = kind, t = 0, force = force or 0} S.qte = q log('QTE', kind, 'begins,', setting 'autoQte' > .5 and 'answered by the mod' or 'by hand', 'powers held', q.force) end
@@ -620,7 +628,7 @@ local function tick(dt)
   local me = GetPlayer(0) if not alive(me) then S.me = nil S.camSet = nil return end
   if me ~= S.me then S.me = me S.info, S.prev, S.cut, S.list, S.pool, S.todo, S.n = {}, {}, {}, {}, {}, nil, 0 S.checks, S.near2, S.secOf, S.foe, S.hp, S.dying = {}, {}, {}, {}, {}, {} S.pooled, S.ltype, S.lok, S.noLaunch, S.lhow = nil, S.ltype, nil, nil, S.lhow S.humming, S.voice, S.cued, S.swing, S.tipWas, S.bladeOff = nil, nil, nil, nil, nil, nil S.weapon, S.held, S.blade, S.camOn, S.force, S.play = nil, nil, nil, nil, 0, 0
     local x, y, z, p = vr(32, 0) S.goesOn = p and p > 0 and len(sub(U(GetPos(me)), v3(x, y, z))) < 2.5 or false
-    local f = U(GetFwd(me)) vr(8, math.atan2(f.x, f.z), S.goesOn and 1 or 0) whoAmI(me) log('PLAYER', GetName(me), 'at', show(U(GetPos(me)))) S.hudOff, S.qte, S.sd, S.sdT, S.scene, S.busy, S.lesson, S.lessonAt = nil, nil, nil, nil, nil, nil, nil, nil
+    local f = U(GetFwd(me)) vr(8, math.atan2(f.x, f.z), S.goesOn and 1 or 0) whoAmI(me) log('PLAYER', GetName(me), 'at', show(U(GetPos(me)))) S.hudOff, S.qte, S.sd, S.sdT, S.scene, S.busy, S.lesson, S.lessonAt, S.rank2 = nil, nil, nil, nil, nil, nil, nil, nil, nil
     -- the options page of the game reloads everything around the player: that is no new start
     if S.goesOn then S.play = p log('PLAY goes on after', p, 's') end end
   if S.n == 20 or S.n == 90 then whoAmI(me) end
