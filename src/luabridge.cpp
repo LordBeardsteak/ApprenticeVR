@@ -67,7 +67,7 @@ void steerIdle(){std::lock_guard<std::mutex> l(g_steerMx);g_steer.idle();}
 static Pose g_sp; static bool g_spLive=false; static float g_yaw=0; static bool g_yawSet=false; static uint32_t g_reqId=0; static float g_dt=.033f; static int g_glance=0; float cfgGet(const char*);
 static void pv(LS*L,V3 v){pushN(L,v.x);pushN(L,v.y);pushN(L,v.z);}
 static V3 av(LS*L,int i){return {numOf(at(L->base,i)),numOf(at(L->base,i+1)),numOf(at(L->base,i+2))};}
-static ViewState g_vs;
+static ViewState g_vs; QtePad g_qte; std::mutex g_qteMx; std::atomic<int> g_qteOn{0}; std::atomic<uint32_t> g_qteAt{0};
 // ---- one protected call into the game: vr(20, name, f, ...) == f(...). A fault inside f is contained, named, and f is not used again.
 static std::set<std::string> g_bad; static std::map<uint32_t,std::string> g_fnMap;
 static int safeCall(LS*L){
@@ -130,6 +130,8 @@ static int api(LS*L){
  case 33:g_yaw=num(2);g_yawSet=true;break;   // after a scene with its own camera: look where the player stands facing
  case 35:pushN(L,(float)g_worldDraws.load());break;   // how many pieces of the world were in the last picture
  case 34:g_who=(int)num(2);break;
+ case 36:{std::lock_guard<std::mutex> l(g_qteMx);g_qte.btn=(int)num(2);g_qte.lx=num(3);g_qte.grip=num(4)>.5f;g_qte.at=GetTickCount();break;}   // a button prompt answered by the mod
+ case 37:g_qteOn=(int)num(2);g_qteAt=GetTickCount();break;   // a prompt is running: 1 buttons, 2 both sticks
  case 8:if(num(3)<.5f)g_yaw=num(2);g_yawSet=true;g_glance=240;g_newPlayer=true;break;
  }
  return cnt(t0,L->top);}

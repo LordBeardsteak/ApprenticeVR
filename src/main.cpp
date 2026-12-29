@@ -29,40 +29,20 @@ void stuckWatch(){static uint32_t f=~0u;static double t0=0,next=4000;static int 
 void logSessionFacts(){static bool d=false;if(d)return;d=true;BYTE*b=(BYTE*)GetModuleHandleA(0);auto nt=(IMAGE_NT_HEADERS*)(b+((IMAGE_DOS_HEADER*)b)->e_lfanew);bool ok=nt->FileHeader.TimeDateStamp==1266018963&&nt->OptionalHeader.SizeOfImage==0x36A0000;logf("EXE stamp=%u size=%X -> %s",(unsigned)nt->FileHeader.TimeDateStamp,(unsigned)nt->OptionalHeader.SizeOfImage,ok?"KNOWN VERSION":"UNKNOWN VERSION");inputInstall();}
 // ---------------------------------------------------------------- settings
 struct Item{const char*key,*label;float*f;int*b;float def,lo,hi,step;int grp;int cmd;};
-static std::vector<Item>&items(){static std::vector<Item> v;if(v.empty()){v.push_back({"","Recenter view",0,0,0,0,0,0,-1,1});v.push_back({"","Charge spot: put it where my left hand is",0,0,0,0,0,0,-1,3});
+static std::vector<Item>&items(){static std::vector<Item> v;if(v.empty()){v.push_back({"@recenter","Recenter view",0,0,0,0,0,0,-1,1});v.push_back({"@charge","Put it where my left hand is",0,0,0,0,0,0,-1,3});
 #define X(k,l,d) v.push_back({#k,l,0,&cfg.k,(float)d,0,1,1,-1,0});
  TOGGLES(X)
 #undef X
 #define X(k,l,d,a,b,s,g) v.push_back({#k,l,&cfg.k,0,d,a,b,s,g,0});
  SETTINGS(X)
 #undef X
- v.push_back({"","Reset all settings",0,0,0,0,0,0,7,2});}return v;}
+ v.push_back({"@reset","Reset all settings",0,0,0,0,0,0,7,2});}return v;}
 void cfgLoad(){static bool once=false;if(once)return;once=true;char p[MAX_PATH];snprintf(p,MAX_PATH,"%s\\settings.ini",g_dir);for(auto&i:items()){if(i.cmd)continue;char d[32],o[64];snprintf(d,32,"%g",i.def);GetPrivateProfileStringA("tfuvr",i.key,d,o,64,p);float v=clampf((float)atof(o),i.lo,i.hi);if(i.f)*i.f=v;else *i.b=v>.5f;}logf("SETTINGS loaded %s",p);}
 void cfgSave(){char p[MAX_PATH],o[64];snprintf(p,MAX_PATH,"%s\\settings.ini",g_dir);for(auto&i:items()){if(i.cmd)continue;snprintf(o,64,"%g",i.f?*i.f:(float)*i.b);WritePrivateProfileStringA("tfuvr",i.key,o,p);}}
 float cfgGet(const char*k){for(auto&i:items())if(!i.cmd&&!strcmp(i.key,k))return i.f?*i.f:(float)*i.b;return 0;}
 // ---------------------------------------------------------------- menu
-std::atomic<bool> g_menuOpen{false}; static int g_sel=0,g_top=0; static std::mutex g_menuMx;
-static const char*GRP[]={"CAMERA","LIGHTSABER HILT","LIGHTSABER WEIGHT","COMBAT","LEFT HAND","HUD","HANDS",""};
-bool menuDraw(uint32_t*px,int w,int h){
- static HDC dc=0;static HBITMAP bm=0;static uint32_t*bits=0;static HFONT f1,f2;
- if(!dc){dc=CreateCompatibleDC(0);BITMAPINFO bi{};bi.bmiHeader={sizeof(BITMAPINFOHEADER),w,-h,1,32,BI_RGB,0,0,0,0,0};bm=CreateDIBSection(dc,&bi,DIB_RGB_COLORS,(void**)&bits,0,0);if(!bm)return false;SelectObject(dc,bm);f1=CreateFontA(-36,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,"Segoe UI");f2=CreateFontA(-24,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,"Segoe UI");SetBkMode(dc,TRANSPARENT);}
- std::lock_guard<std::mutex> l(g_menuMx);auto box=[&](int x,int y,int X,int Y,COLORREF c){RECT r{x,y,X,Y};HBRUSH b=CreateSolidBrush(c);FillRect(dc,&r,b);DeleteObject(b);};
- auto text=[&](int x,int y,const char*s,COLORREF c,HFONT f,bool right=false){SelectObject(dc,f);SetTextColor(dc,c);SIZE z;GetTextExtentPoint32A(dc,s,(int)strlen(s),&z);TextOutA(dc,right?x-(int)z.cx:x,y,s,(int)strlen(s));};
- box(0,0,w,h,RGB(16,18,24));box(0,0,w,6,RGB(70,150,255));char t[96];snprintf(t,96,"The Force Unleashed VR   build %d",TFUVR_BUILD);text(36,20,t,RGB(235,240,250),f1);text(36,70,"Left stick: choose    Right stick: change    A: select    B: close",RGB(150,160,180),f2);
- auto&v=items();int y=118,last=-2;for(int i=g_top;i<(int)v.size()&&y<h-60;i++){auto&it=v[i];if(it.grp!=last&&it.grp>=0&&*GRP[it.grp]&&y+42>h-60)break;if(it.grp!=last&&it.grp>=0&&*GRP[it.grp]){text(36,y+8,GRP[it.grp],RGB(110,175,255),f2);y+=42;}last=it.grp;bool s=i==g_sel;if(s)box(20,y,w-20,y+54,RGB(40,58,92));
-  text(36,y+7,it.label,s?RGB(255,255,255):RGB(205,210,222),f1);if(it.b)text(w-40,y+7,*it.b?"ON":"OFF",*it.b?RGB(120,230,150):RGB(170,175,190),f1,true);
-  if(it.f){snprintf(t,96,it.step>=1?"%.0f":it.step>=.1f?"%.1f":it.step>=.01f?"%.2f":"%.3f",*it.f);text(w-40,y+7,t,RGB(255,255,255),f1,true);int a=w-370,b=w-160;box(a,y+25,b,y+31,RGB(70,78,96));int k=a+(int)((b-a)*(*it.f-it.lo)/(it.hi-it.lo));box(a,y+25,k,y+31,RGB(70,150,255));box(k-7,y+15,k+7,y+41,RGB(235,240,250));}
-  y+=56;}
- GdiFlush();for(int i=0;i<w*h;i++)px[i]=bits[i]|0xff000000u;return true;}
-// Where the left hand is, seen from the head: out to the left, below the eyes, behind. And how far that is from the charging spot (1 = its edge).
-static V3 atShoulder(const ViewState&v){const V3 r=rot(v.head.q,{1,0,0}),R=norm(V3{r.x,0,r.z}),F{-R.z,0,R.x},d=v.h.grip[0].p-v.head.p;return {-dot(d,R),-d.y,-dot(d,F)};}
-static float spot(V3 a){return len(a-V3{cfg.chargeX,cfg.chargeY,cfg.chargeZ})/cfg.chargeSize;}
-void menuInput(const Hands&h,float dt){std::lock_guard<std::mutex> l(g_menuMx);static float ry=0,rx=0,hold=0;static bool pa=false,pb=false;auto&v=items();int n=(int)v.size();
- ry-=dt;if(fabsf(h.sy[0])>.5f){if(ry<=0){g_sel=(g_sel+(h.sy[0]<0?1:n-1))%n;ry=.16f;}}else ry=0;if(g_sel<g_top)g_top=g_sel;while(g_sel-g_top>13)g_top++;
- auto&it=v[g_sel];float s=h.sx[1];rx-=dt;if(fabsf(s)>.4f){hold+=dt;if(rx<=0&&it.f){float k=hold>1.5f?5:1;*it.f=clampf(floorf(*it.f/it.step+.5f)*it.step+(s>0?1:-1)*it.step*k,it.lo,it.hi);rx=.06f;}}else{hold=0;rx=0;}
- if(h.a&&!pa){if(it.b)*it.b=!*it.b;else if(it.cmd==1)vrRecenter();else if(it.cmd==3){if(h.valid[0]){const V3 a=atShoulder(viewNow());cfg.chargeX=clampf(a.x,-.1f,.6f);cfg.chargeY=clampf(a.y,-.3f,.8f);cfg.chargeZ=clampf(a.z,-.4f,.4f);vrHaptic(0,.8f,.15f);logf("CHARGE spot set: %.2f left, %.2f down, %.2f behind",a.x,a.y,a.z);}}else if(it.cmd==2)for(auto&q:v){if(q.f)*q.f=q.def;if(q.b)*q.b=q.def>.5f;}else if(it.f)*it.f=it.def;}
- {static float b=0;b-=dt;const bool on=it.cmd==3||!strncmp(it.key,"charge",6);if(on&&it.cmd!=3&&h.valid[0]&&b<=0&&spot(atShoulder(viewNow()))<1){b=.15f;vrHaptic(0,.25f,.05f);}}   // choosing the spot: the hand feels when it is inside
- if(h.b&&!pb){g_menuOpen=false;cfgSave();}pa=h.a;pb=h.b;}
+std::atomic<bool> g_menuOpen{false}; static std::mutex g_menuMx;
+#include "menu.h"
 // ---------------------------------------------------------------- controller emulation
 struct XPad{DWORD pk;WORD b;BYTE lt,rt;SHORT lx,ly,rx,ry;}; typedef DWORD(WINAPI*FGet)(DWORD,XPad*);typedef DWORD(WINAPI*FSet)(DWORD,WORD*);typedef DWORD(WINAPI*FCap)(DWORD,DWORD,BYTE*);
 static FGet oGet;static FSet oSet;static FCap oCap;static std::mutex g_padMx;static PadOut g_pad;static uint32_t g_getN=0,g_capSeen=0; std::atomic<int> g_force{0}; std::atomic<bool> g_bladeOn{true}; std::atomic<uint32_t> g_guardFrame{0}; std::atomic<bool> g_twoHand{false}; std::atomic<uint32_t> g_heldFrame{0}; V3 g_heldPos; std::atomic<int> g_holdView{0}; std::atomic<float> g_fovMul{1}; std::atomic<float> g_turn{0};
@@ -97,7 +77,8 @@ void inputUpdate(float dt){
  auto ax=[](float x){return (SHORT)(clampf(x,-1,1)*32767);};float sx=h.sx[0],sy=h.sy[0],mag=sqrtf(sx*sx+sy*sy);const bool uiMenu=g_uiCount>=60;
  if(g_frame-g_heldFrame<4&&sy>0){if(sy>fabsf(sx)*.7f)sx=0;sy=0;mag=fabsf(sx);}      // holding an object: forward moves the object, not the player
  if(g_modeA&&!g_flat&&!uiMenu&&cfg.firstPerson&&mag>.2f){float to=0,pass=steerStick(atan2f(sx,sy),to);mag=fminf(mag,1)*pass;sx=mag*sinf(to);sy=mag*cosf(to);}else steerIdle();p.lx=ax(sx);p.ly=ax(sy);
- if(g_modeA&&!g_flat){if(cfg.snapTurn>0){if(fabsf(h.sx[1])>.6f){if(!snapped){snapped=true;g_turn=g_turn+(h.sx[1]>0?1:-1)*cfg.snapTurn;}}else if(fabsf(h.sx[1])<.3f)snapped=false;}else if(fabsf(h.sx[1])>.15f)g_turn=g_turn+h.sx[1]*140*dt;}else{p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}
+ const int qon=GetTickCount()-g_qteAt<200?g_qteOn.load():0;
+ if(qon==2)snapped=true;else if(g_modeA&&!g_flat){if(cfg.snapTurn>0){if(fabsf(h.sx[1])>.6f){if(!snapped){snapped=true;g_turn=g_turn+(h.sx[1]>0?1:-1)*cfg.snapTurn;}}else if(fabsf(h.sx[1])<.3f)snapped=false;}else if(fabsf(h.sx[1])>.15f)g_turn=g_turn+h.sx[1]*140*dt;}else{p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}
  cool-=dt;pushT-=dt;V3 f=rot(h.aim[0].q,{0,0,1});float sp=dot(h.vel[0],f);// left grip: on the hilt = second hand on the saber, anywhere else = force grip. Decided when it is pressed.
  static bool sq=false,two=false,grab=false;bool sqn=h.valid[0]&&h.sqz[0]>(sq?.35f:.6f);if(sqn&&!sq){two=h.valid[1]&&len(h.grip[0].p-h.grip[1].p)<.24f&&!g_flat;grab=!two;if(two)vrHaptic(0,.4f,.04f);}if(!sqn)two=grab=false;sq=sqn;g_twoHand=two;
  // Left hand drawn back beside the left shoulder: the push charges, and pushing out lets it go.
@@ -117,5 +98,8 @@ void inputUpdate(float dt){
   if(clkT[0]>.12f)p.lt=255;if(clkT[1]>=(g_flat||uiMenu?.12f:.3f))p.btn|=0x0200;
  // Grip pressed in the very moment the raised-blade block lets go is another move to the game (7 of 38 grips worked, against 41 of 46 otherwise): let go first, then grip.
  {static float off=9;static bool on=false;off=p.lt?0:off+dt;if(!grab)on=false;else if(!on&&(off>=.12f||clkT[0]>.12f)){on=true;}if(on)p.rt=255;}
+ // A button prompt is running. By hand: nothing of the mod's own gets in between. Answered by the mod: only its answer reaches the game.
+ {const uint32_t now=GetTickCount();if(qon){p.lt=clkT[0]>.12f?255:0;if(qon==2){p.lx=ax(h.sx[0]);p.ly=ax(h.sy[0]);p.rx=ax(h.sx[1]);p.ry=ax(h.sy[1]);}std::lock_guard<std::mutex> l(g_qteMx);
+   if(now-g_qte.at<150){PadOut o;o.btn=(WORD)(g_qte.btn|(p.btn&0x0010));o.lx=ax(g_qte.lx);o.rt=g_qte.grip?255:0;p=o;}}}
  std::lock_guard<std::mutex> l(g_padMx);g_pad=p;}
 BOOL WINAPI DllMain(HINSTANCE m,DWORD r,LPVOID){if(r==DLL_PROCESS_ATTACH){DisableThreadLibraryCalls(m);InitializeCriticalSection(&g_cs);g_mainThread=GetCurrentThreadId();char e[MAX_PATH];GetModuleFileNameA(0,e,MAX_PATH);char*s=strrchr(e,'\\');bool game=s&&!_stricmp(s+1,"SWTFU.exe");if(!game)return TRUE;*s=0;snprintf(g_dir,MAX_PATH,"%s\\tfuvr",e);CreateDirectoryA(g_dir,0);char p[MAX_PATH+40];snprintf(p,sizeof p,"%s\\logs",g_dir);CreateDirectoryA(p,0);snprintf(p,sizeof p,"%s\\pictures",g_dir);CreateDirectoryA(p,0);SYSTEMTIME t;GetLocalTime(&t);snprintf(p,sizeof p,"%s\\logs\\build%02d_%04d%02d%02d_%02d%02d%02d.log",g_dir,TFUVR_BUILD,t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);g_log=fopen(p,"w");logf("TFU VR build %d, version " TFUVR_VERSION,TFUVR_BUILD);AddVectoredExceptionHandler(0,onCrash);leftovers();luaInstall();inputInstall();}return TRUE;}

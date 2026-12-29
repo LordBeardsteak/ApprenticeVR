@@ -9,4 +9,5 @@ First public version.
 - Two animated arms with poses for the hilt, pushing, gripping and lightning, and Darth Vader's gloves for the prologue
 - Force grip, push, lightning and throwing by hand. The push can be charged at the shoulder
 - Smooth in-between pictures, including moving people and objects
-- VR menu with live settings for camera, saber, hands, Force powers, sounds and HUD
+- Automatic quick-time events, which can be switched off
+- VR menu in categories with live settings for camera, saber, hands, Force powers, sounds and HUD

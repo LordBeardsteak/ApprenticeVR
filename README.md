@@ -15,7 +15,8 @@ A free VR mod for the PC version of *Star Wars: The Force Unleashed – Ultimate
 - Force push with a button or a real push of the hand, charged by drawing the hand back to your left shoulder, and lightning from your left hand
 - Blocking by holding the blade across your body
 - Extra in-between pictures for smooth movement, while the game itself keeps running at its own 30 steps a second
-- A VR menu with live settings: camera, saber weight and position, blade colour and length, grip strength, sounds and more
+- Quick-time events (finishing moves, saber and Force locks) answered automatically, or by hand if you prefer
+- A VR menu with live settings in categories: camera, saber weight and position, blade colour and length, grip strength, sounds and more
 
 ## What you need
 
@@ -52,7 +53,7 @@ To remove the mod, delete `d3d9.dll` and the `tfuvr` folder. No game file is cha
 | A | Jump |
 | B | The X button, for on-screen prompts |
 | Left stick, held in | Block |
-| Both sticks clicked together | VR menu |
+| Both sticks clicked together | VR menu (left stick moves, right stick changes) |
 
 ## Known limits
 
@@ -86,5 +87,7 @@ This is an unofficial fan project. It is not made, supported or approved by Luca
 The repository contains no game code, no models or sounds from the game and no other game files, and the mod does not touch the game's copy protection. You need your own copy of the game.
 
 The mod's own code is under the [MIT License](LICENSE).
+
+The menu is lettered in [Michroma](https://github.com/googlefonts/Michroma-font), under the SIL Open Font License 1.1 (`mod/tfuvr/Michroma-OFL.txt`).
 
 The arms in `mod/tfuvr/hands` are not covered by that licence. They are edited characters from Adobe Mixamo, converted for this mod. Please do not take them out to use or share on their own; get the original from [Mixamo](https://www.mixamo.com) instead.
