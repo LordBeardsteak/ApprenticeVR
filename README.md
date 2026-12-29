@@ -64,6 +64,7 @@ To remove the mod, delete `d3d9.dll` and the `tfuvr` folder. No game file is cha
 - People you hold turn with your hand in the picture only. Their shadow stays upright.
 - Sparks, smoke and blaster bolts still move at 30 steps a second.
 - Shadows, trees and distant scenery can flicker in places, mostly in the prologue. Things can pop in and out at the far right edge of the view.
+- Before your character has learned the charged Force push, drawing your hand back to the shoulder sets off a normal push. You can turn this gesture off in the VR menu: Force, "Charge at the shoulder".
 - The elbows are guessed from your head and hands. Sliders in the VR menu move them.
 
 ## Problems?

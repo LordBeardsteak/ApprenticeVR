@@ -16,7 +16,8 @@ CONTROLS
   Left grip on the hilt      second hand on the saber
   Left Y (hold)       force lightning
   Left X              force push. Hold for a charged push. A fast push with the left hand also works.
-  Left hand drawn back beside the left shoulder, a quarter of a second: charges the push. Push out to let it go. The game allows this from the second push rank on.
+  Left hand drawn back beside the left shoulder, a quarter of a second: charges the push. Push out to let it go. 
+     Known issue: before your character has learned the charged push, this sets off a normal push. To turn it off: VR menu, Force, "Charge at the shoulder".
      The spot can be moved: VR menu, Force, or hold the hand there and choose "Put it where my left hand is".
   In the game's menus: left stick chooses, A accepts, B goes back, left and right grip turn the pages
   A jump    Right trigger dash    B = X button (button prompts, combos)    Menu button, short = pause
